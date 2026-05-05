@@ -171,7 +171,9 @@ class TasksCog(commands.Cog):
 
     async def do_payout(self, event_id, win_choice, title):
         self.bot.db.table("Events").update({"status": 2, "winning_choice": win_choice}).eq("event_id", event_id).execute()
-        all_bets = self.bot.db.table("Bets").select("*").eq("event_id", event_id).execute()
+        
+        # ⚠️ 安全修補：只結算狀態為 0 (未結清/未套現) 的期貨合約，防堵一魚兩吃
+        all_bets = self.bot.db.table("Bets").select("*").eq("event_id", event_id).eq("status", 0).execute()
         
         treasury_tax_total = 0
         user_bet_results = {} 

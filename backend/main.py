@@ -1,11 +1,30 @@
 from fastapi import FastAPI
-from backend.routers import economy, internal
+from fastapi.middleware.cors import CORSMiddleware
+from backend.routers import economy, internal, betting
 
 app = FastAPI(title="CasinOYS V5 Backend")
+
+# --- 跨來源資源共用 (CORS) 防禦設定 ---
+# 允許本地端 Next.js (Port 3000) 與未來 Vercel 網域存取
+origins = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    # "https://your-production-domain.vercel.app", # 未來上線時取消註解並填入網域
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+# -----------------------------------
 
 # 統一在此處掛載 /api 前綴。完美對接 Vercel Serverless 與 Next.js Proxy
 app.include_router(economy.router, prefix="/api")
 app.include_router(internal.router, prefix="/api")
+app.include_router(betting.router, prefix="/api") # 盤口與盲盒路由
 
 @app.get("/api/health", tags=["System"])
 async def health_check():
@@ -14,5 +33,5 @@ async def health_check():
         "status": "online",
         "system": "CasinOYS V5.0 Stateless Backend (Vercel Edition)",
         "defense_level": "Maximum",
-        "note": "Global routing standardization deployed."
+        "note": "Global routing standardization and CORS deployed."
     }

@@ -1,18 +1,21 @@
-# CasinOYS 系統架構與技術白皮書 (System for Gem) v5.1
+# CasinOYS 系統架構與技術白皮書 (System) v5.2
 
 ## 1. 雙軌並行架構 (Dual-Track State)
 系統目前處於「Discord Bot 維護」與「App 轉型開發」並行期。
 * Discord Bot 核心 (`main.py` & `cogs/`)：依賴 `discord.py`。
-* App 後端核心 (`backend/routers/`)：FastAPI RESTful 架構 (Render)。
-* App 前端核心 (`src/`)：Next.js 14 + Zustand 全域狀態 + Framer Motion 動畫 (Vercel)。
-* 混合身分認證 (Hybrid Auth)：V5 前端目前採行 Supabase Email Auth 作為 Web 原生登入入口（為繞過 Rate Limit 與 Email Confirmation，開發期採用後台 Auto Confirm 注入），未來將並行 Discord OAuth。
+* App 後端核心 (`backend/routers/`)：FastAPI RESTful 架構 (Render/Vercel)。
+* App 前端核心 (`src/`)：Next.js 14 + Zustand 全域狀態 + Framer Motion 動畫。
 
-## 2. 精品盤口動態抓取引擎 (Boutique Fetching Protocol - V5)
-(維持原 Tier 1/Tier 2 與 +20% 莊家優勢設定)
+## 2. 混合身分認證與大廳分流 (Hybrid Auth & SPA Routing)
+* V5 前端採用 Supabase Email Auth 作為 Web 原生登入入口。
+* 路由分流：摒棄 Next.js 原生 Router 換頁，在 `page.tsx` 中透過 Zustand 的 `hasEnteredCasino` 狀態進行 SPA (單頁面) 視圖抽換，實現從 `<AuthBridge />` 到 `<Dashboard />` 的無縫轉場。
 
 ## 3. 資料庫綱要 (Supabase Schema)
 * Users 表：
   - `user_id` (TEXT/PK): 雙軌共用。Discord ID 或 Supabase Auth 產生的 UUID。
-  - `bank` (INT4): 玩家餘額核心欄位 (注意非 balance)。
-  - `app_uuid`, `daily_lvl`, `is_streak`, `rng_normal` ~ `rng_redraw`。
+  - `app_uuid` (UUID): Web 端專屬身分識別碼。
+  - `bank` (INT4): 玩家餘額核心欄位。
+  - `daily_lvl`, `is_streak`, `rng_normal` ~ `rng_redraw`。
+* AppVerification 表 (Burn-on-Use 策略)：
+  - `user_id`, `code`, `expires_at`。驗證成功即刪除，無 `is_used` 欄位。
 * Matches / Bets 表：(維持原設定)
