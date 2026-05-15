@@ -1,22 +1,25 @@
-# CasinOYS 開發與維護準則 (Rule Document) v5.2 (Dual-Track Ultimate Edition)
+# CasinOYS 開發與維護準則 (Rule Document) v6.0 (Cursor-Driven Edition)
+
+【協作模式：Gemini + Mastermind + Cursor】
+系統開發已全面升級為 Cursor IDE 驅動。
+- Gemini 職責：架構設計、核心狀態 (Zustand/FastAPI) 邏輯防護、產出精準的 Cursor Composer 指令。
+- Cursor 職責：讀取指令、高速生成 UI Boilerplate、自動處理 Import 與 Tailwind 排版。
+- Mastermind 職責：決策、複製 Gemini 的指令餵給 Cursor 執行。
 
 【文檔衝突解決準則 (SSOT)】
 若各文檔、對話紀錄之間存在邏輯或數值衝突，一律以本文件 (`rule document`) 與 `system document` 作為最高標準。
-CRITICAL RULE: EACH TIME MUST CHECK CODE IF YOU ARE NOT SURE. 絕對禁止憑空想像邏輯。在維護 Discord 舊版或開發 App 新版時，若不確定該機制的具體寫法，必須要求使用者提供現有代碼 (`cogs/`, `routers/`, `src/`) 進行查閱。
-CRITICAL RULE: GIVE FULL CODES WHENEVER GIVING CODE TO THE USER. 絕對禁止提供部分程式碼片段 (No partial snippets)，以確保複製貼上不會引發語法或縮排錯誤。
+CRITICAL RULE: 絕對禁止憑空想像邏輯。若不確定現有狀態，必須要求使用者提供現有代碼。
 
-【開發與討論流程 (5-Step Workflow)】
-1. 需求發起：確認需求是針對「Discord V4 維護」、「FastAPI V5 後端」還是「Next.js V5 前端」。
-2. 細節展開：定義功能極限、邊界條件與潛在漏洞。
-3. 執行藍圖：解釋底層架構的實作方式。
-4. 深度徵詢：向主理人提供具體數值選項並請求拍板。
-5. 完整代碼輸出：達成共識後，輸出 100% 完整代碼。
+【開發與討論流程 (5-Step Cursor Workflow)】
+1. 需求發起：確認目標軌道 (V4 舊版維護 / V5 API / V5 UI)。
+2. 細節展開：定義邊界條件、狀態管理機制與潛在漏洞 (Exploits)。
+3. 架構決策：說明將要修改哪些核心文件、哪些由 Cursor 自動生成。
+4. 深度徵詢：向 Mastermind 確認設計是否符合預期。
+5. 雙軌輸出 (The Payload)：
+   - 核心邏輯 (Core Logic)：如 `useStore.ts` 或關鍵防護演算法，Gemini 必須提供 100% 完整代碼。
+   - Cursor 魔法指令 (Cursor Prompt)：針對 UI 與周邊組件，Gemini 需輸出帶有 `@` 關聯文件的嚴格 Composer 指令，讓使用者丟入 Cursor 生成。
 
 【V5 後端與路由紅線 (FastAPI Constraints)】
-1. 全域路由標準化：子路由 (`routers/economy.py`, `routers/internal.py`) 內部絕對不寫 `/api` 前綴。必須統一由主程式 `main.py` 透過 `app.include_router(prefix="/api")` 負責掛載，以完美對接 Vercel Serverless 與 Local Uvicorn。
-2. Burn-on-Use 驗證策略：任何一次性驗證碼 (如 `/app-bind`) 核銷成功或過期後，必須執行 `.delete()` 物理抹除，嚴禁依賴 `is_used` 狀態標記，以從根源封殺 Double-Spend 漏洞。
-
-【V5 前端開發紅線 (Next.js / UI Constraints)】
-1. 狀態管理優先 (0-Latency)：任何數值變動或視圖切換 (如從 Auth 進入 Dashboard)，必須透過 Zustand (`src/store/useStore.ts`) 進行「樂觀更新 (Optimistic UI)」或條件渲染，達成體感 0 延遲，隨後再發起非同步 API/DB 請求。
-2. 資料庫查詢防禦 (Null-Safety)：前端或後端直連 Supabase 查詢單筆資料時，必須使用 `.maybe_single()` (Python) 或 `.maybeSingle()` (JS/TS)，並配合 `getattr` 或防呆邏輯解包，避免因查無資料導致 500 崩潰。
-3. 前端單向防連點 (Debouncer)：涉及 API 呼叫的按鈕必須實裝 2 秒鎖死機制 (`isActionLocked`)，防禦併發攻擊。
+1. 全域路由標準化：子路由 (`routers/...`) 內部絕對不可帶 `/api` 前綴。
+2. 資料庫操作：Supabase 查詢單筆資料必須使用 `.maybe_single()` (Py) 或 `.maybeSingle()` (TS)。
+3. Burn-on-Use：驗證碼必須在驗證成功後立刻 `.delete()` 物理抹除。

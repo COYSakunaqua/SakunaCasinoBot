@@ -1,21 +1,17 @@
-# CasinOYS 系統架構與技術白皮書 (System) v5.2
+# CasinOYS 系統架構與技術白皮書 (System) v6.0
 
-## 1. 雙軌並行架構 (Dual-Track State)
+## 1. 雙軌並行架構與工具鏈 (Dual-Track & Toolchain)
 系統目前處於「Discord Bot 維護」與「App 轉型開發」並行期。
-* Discord Bot 核心 (`main.py` & `cogs/`)：依賴 `discord.py`。
-* App 後端核心 (`backend/routers/`)：FastAPI RESTful 架構 (Render/Vercel)。
-* App 前端核心 (`src/`)：Next.js 14 + Zustand 全域狀態 + Framer Motion 動畫。
+* 核心大腦：Gemini (架構師、規則與數學模型守門員)。
+* 實作引擎：Cursor IDE (UI 生成、本地環境除錯、跨文件重構)。
+* Discord Bot (`main.py` & `cogs/`)：依賴 `discord.py`。
+* App 後端 (`backend/routers/`)：FastAPI RESTful (Render/Vercel)。
+* App 前端 (`src/`)：Next.js 14 + Zustand 全域狀態 + Framer Motion 動畫 + Tailwind CSS。
 
 ## 2. 混合身分認證與大廳分流 (Hybrid Auth & SPA Routing)
 * V5 前端採用 Supabase Email Auth 作為 Web 原生登入入口。
-* 路由分流：摒棄 Next.js 原生 Router 換頁，在 `page.tsx` 中透過 Zustand 的 `hasEnteredCasino` 狀態進行 SPA (單頁面) 視圖抽換，實現從 `<AuthBridge />` 到 `<Dashboard />` 的無縫轉場。
+* 路由分流：摒棄 Next.js 原生 Router 換頁，在 `page.tsx` 中透過 Zustand 的 `currentView` 狀態進行 SPA (單頁面) 視圖抽換，達成體感 0 延遲的流暢度。
+* Optimistic UI (樂觀更新)：所有 API 操作（如下注、提現）必須先在 Zustand 修改本地數值，再進行 Async 背景同步。
 
 ## 3. 資料庫綱要 (Supabase Schema)
-* Users 表：
-  - `user_id` (TEXT/PK): 雙軌共用。Discord ID 或 Supabase Auth 產生的 UUID。
-  - `app_uuid` (UUID): Web 端專屬身分識別碼。
-  - `bank` (INT4): 玩家餘額核心欄位。
-  - `daily_lvl`, `is_streak`, `rng_normal` ~ `rng_redraw`。
-* AppVerification 表 (Burn-on-Use 策略)：
-  - `user_id`, `code`, `expires_at`。驗證成功即刪除，無 `is_used` 欄位。
-* Matches / Bets 表：(維持原設定)
+(維持原樣，保留 user_id, app_uuid, bank 等核心定義)

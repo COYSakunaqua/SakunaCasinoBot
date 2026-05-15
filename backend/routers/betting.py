@@ -1,8 +1,9 @@
 import math
+import os
 import random
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 # 假設您的依賴位於 backend/utils/dependencies.py
@@ -58,6 +59,35 @@ async def get_my_bets(user = Depends(get_current_user)):
             "amount": b["amount"],
             "expected_payout": int(b["amount"] * (b.get("odds") or b.get("locked_odds", 1.0))),
             "status": "pending"
+        })
+    return bets
+
+@router.get("/history")
+async def get_bet_history(user = Depends(get_current_user)):
+    """獲取已結算或已套現的歷史訂單 (status != 0)。"""
+    app_uuid = user.id
+    res = (
+        supabase.table("Bets")
+        .select("id, match_id, option_id, amount, odds, status, is_mystery_box, created_at")
+        .eq("app_uuid", app_uuid)
+        .neq("status", 0)
+        .order("created_at", desc=True)
+        .limit(100)
+        .execute()
+    )
+
+    bets = []
+    for b in (res.data or []):
+        db_status = b.get("status", 1)
+        frontend_status = "cashed_out" if db_status == 2 else "settled"
+        active_odds = b.get("odds", b.get("locked_odds", 1.0))
+        bets.append({
+            "id": str(b["id"]),
+            "match_id": str(b.get("match_id") or b.get("event_id", "")),
+            "team_selected": b.get("option_id", b.get("choice", "—")),
+            "amount": b["amount"],
+            "expected_payout": int(b["amount"] * active_odds),
+            "status": frontend_status,
         })
     return bets
 

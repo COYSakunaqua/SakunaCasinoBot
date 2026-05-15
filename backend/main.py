@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from backend.routers import economy, internal, betting
+from backend.routers import economy, internal, betting, user
 
 app = FastAPI(title="CasinOYS V5 Backend")
 
@@ -25,6 +25,7 @@ app.add_middleware(
 app.include_router(economy.router, prefix="/api")
 app.include_router(internal.router, prefix="/api")
 app.include_router(betting.router, prefix="/api") # 盤口與盲盒路由
+app.include_router(user.router, prefix="/api")
 
 @app.get("/api/health", tags=["System"])
 async def health_check():
