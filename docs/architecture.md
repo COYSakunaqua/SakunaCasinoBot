@@ -1,0 +1,129 @@
+# CasinOYS V6.5 系統架構與技術白皮書 (Architecture & Tech Spec)
+
+---
+
+## 1. 專案目標與架構理念 (Headless & SPA)
+
+CasinOYS V6.5 已徹底捨棄 Discord 機器人的框架束縛（舊版檔案封存於 `_old_archive/`），轉型為「無頭金融引擎 (Headless Financial Engine)」，邁向 **FastAPI + Next.js 14.2.15** 架構，實現業務邏輯與介面的徹底解耦：
+
+* **後端驅動開發 (Backend-Driven)**：API 金庫負責絕對的安全性、防套利驗證、金融帳本寫入與所有數學模型計算。
+* **單頁面應用程式 (SPA)**：前端採用 Next.js 14.2.15 (App Router) 搭配 Zustand，捨棄所有網頁跳轉機制，利用全域視圖狀態 (`currentView`) 搭配 Optimistic UI 與 2 秒防連點節流閥 (`DebouncedButton`)，提供暗黑極簡風格與 0 延遲體感。
+* **部署與排程架構**：
+  * **Frontend (Next.js 14)**：部署至 **Vercel**，設定環境變數 `BACKEND_URL` 指向後端網址（由 `next.config.mjs` 的 `/api/:path*` Rewrite 代理轉發）。
+  * **Backend (FastAPI)**：部署至 **Render / Railway / Fly.io** 等常駐容器（**嚴禁部署於 Vercel Serverless**，以確保 `economy.py` 涓滴效應與 `internal.py` 每日結算的 `BackgroundTasks` 不會因 HTTP 回應結束而被強制中斷）。
+  * **定時排程 (每日 07:00 HKT)**：使用 **GitHub Actions Cron** 準時發送 `POST /api/internal/daily_settlement`（夾帶 `x-cron-secret` Header）觸發雙預言機結算、週一週冠派獎與血月引擎。
+  * **Database**：沿用現有 **Supabase (PostgreSQL)** 專案（保留舊 Discord 玩家的 `glory_points` 與歷史資料）。
+
+---
+
+## 2. Workspace 結構與核心模組
+
+本地 Workspace 根目錄位於 `C:\Users\okop6\SakunaBot`：
+
+### 2.1 後端核心 (`backend/`) — FastAPI RESTful
+* `backend/main.py`：FastAPI 進入點（註：待將 `title="CasinOYS V5 Backend"` 更新為 `CasinOYS V6.5 Backend`）。
+* `backend/dependencies.py`：Token 驗證與管理員權限判斷（含 `DEV_UAT_TOKEN` 與 `UAT_MASTER_PIN`）。
+* `backend/routers/auth.py`：零摩擦 4 位數 PIN 登入、Glory Points 階梯式轉移、Hard Reset 與 Burn-on-Use 驗證碼銷毀；新玩家通用碼 `'0000'`（VIP 1 + $\$0$ 起步）。
+* `backend/routers/economy.py`：VIP 升級、每日簽到（RNG 老虎機、連勝判定、階梯息、涓滴效應）、每日戰術補給 (`/economy/daily_supply`)、雙樹配點（RNG 天賦樹與 Props 機率樹，含全服洗點協議）。
+* `backend/routers/betting.py`：盤口下注防套利驗證（Formula A2 賠率、8 大聯賽/盃賽篩選）、盲盒物理限購與核動力倍率。
+* `backend/routers/internal.py`：每日 07:00 HKT 排程雙預言機結算、反壟斷週冠榜（Option B）每週一派獎、血月點火閾值判定、平滑富人稅收取、災難倒帶復原 (`/revert`) 與 Mastermind 管理維運指令 (`/internal/admin_action`)。
+* `backend/utils/ledger.py`：中央銀行與國稅局模組。統管所有 `Transactions` 不可篡改帳本的寫入與沖銷。
+
+### 2.2 前端核心 (`src/`) — Next.js 14.2.15 + Zustand
+* **全域大腦 (`useStore.ts`)**：掌管 `user`, `matches`, `system` 與 `currentView` 全域狀態，內建 `Axios` 攔截器（自動夾帶 `Bearer Token`）與 Optimistic UI 樂觀更新。
+* **四大核心視圖 (Views)**：由 SPA 容器依 `currentView` 動態渲染，嚴禁原生 Router：
+  1. `RankView`：排行榜與反壟斷週冠榜（Option B）視圖。
+  2. `BankView`：財富戰情室、每日簽到、活期階梯息、VIP 升級與血月雷達警報（血月期間強制深紅發光模式）。
+  3. `ArenaView`：地下賭場，呈現 8 大聯賽/盃賽未開打賽事、Formula A2 賠率卡片、防呆下注與核動力盲盒。
+  4. `TreesView`：雙樹配點（RNG 天賦樹 / Props 機率樹）與 5 格戰術腰帶管理。
+* **核心元件**：`AuthBridge`（4 位數 PIN 創世登入與空投面板）、`TacticalManualModal`（戰術手冊）、`DebouncedButton`（2 秒防連點節流閥）與 Mastermind 專屬管理測試後台。
+
+### 2.3 封存目錄 (`_old_archive/`)
+* 封存已停運的 Legacy Discord Bot (V4.x) 相關程式碼。
+
+---
+
+## 3. 資料庫綱要 (Supabase Schema — 現行 7 張資料表)
+
+1. **`Users`**
+   * `user_id`, `app_uuid` (PK，含系統實體 `'TREASURY'`), `username`, `glory_points`, `daily_lvl`, `bank`, `current_streak`, `last_claim`, `debt`, `daily_mystery_count`, `talent_points`, `prop_points`, `rng_talents` (JSONB), `prop_probabilities` (JSONB), `inventory` (JSONB), `active_buffs` (JSONB)
+2. **`System_State`** (全域狀態機 - Singleton)
+   * `id` (鎖死為 `1`), `fever_count`, `blood_moon_expires_at`, `force_blood_moon_next_day`, `updated_at`
+3. **`Transactions`** (不可篡改帳本 / Event Sourcing)
+   * `tx_id`, `app_uuid`, `target_uuid`, `event_id`, `tx_type`, `amount`, `balance_before`, `balance_after`, `created_at`
+4. **`Events`** (賽事盤口)
+   * `event_id`, `title`, `odds_a`, `odds_b`, `odds_c`, `status`, `winning_choice`, `creator_id`, `created_at`, `commence_time`
+5. **`Bets`** (玩家注單)
+   * `bet_id`, `app_uuid`, `event_id`, `choice`, `amount`, `locked_odds`, `status`, `is_mystery_box`
+6. **`AppVerification`** (創世 4 位數綁定驗證碼)
+   * `code`, `user_id`, `expires_at`
+7. **`Active_Effects`** (持續型 / 延遲型道具狀態)
+   * `effect_id`, `effect_type`, `owner_uuid`, `target_uuid`, `rate`, `status`, `expires_at`, `matures_at`
+
+---
+
+## 4. 核心商業邏輯與數學模型 (V6.5 現行基準)
+
+### 4.1 雙曲線經濟模型 (The Dual-Curve Economy)
+1. **創世重置 (Hard Reset)**：
+   * 老玩家輸入離線配發之 4 位數金鑰，依舊版 Glory Points 排名發放階梯空投，領取後舊債務與連勝歸零，驗證碼物理刪除：
+     * Rank 1：VIP 5 + $\$50,000$
+     * Rank 2：VIP 4 + $\$30,000$
+     * Rank 3：VIP 4
+     * Rank 4：VIP 3 + $\$10,000$
+     * Rank 5：VIP 3
+     * Rank 6 以下：VIP 2 + $\$5,000$
+   * 全新玩家輸入通用碼 `'0000'`：以 **VIP 1 + $\$0$** 起步。
+2. **回收端 (Sink — VIP 階級躍遷)**：
+   * 二次方緩燃燒公式：
+     $$\text{Cost} = 12,500 \times \text{VIP}^2$$
+   * 扣款成功後發放 $1$ 點 `talent_points`（可疊加 P06 折價券，上限折抵至 $100\%$ 即 $\$0$）。
+3. **稅收端 (Tax — 富人稅)**：
+   * 平滑凹函數稅率：
+     $$\text{Tax}(\%) = -2 + 3 \times \sqrt{\text{VIP} - 4}$$
+   * **邊界條件**：VIP 1~4 絕對免稅 ($0\%$)，VIP 5 起徵，VIP 20 強制鎖死上限 $10\%$。稅金實體化直接流入國庫（`app_uuid = 'TREASURY'`）。
+4. **涓滴效應 (Trickle-down)**：
+   * VIP 5+ 玩家領取日薪時，觸發 `BackgroundTask` 由系統直接印鈔（寫入 `tx_type="trickle_down_subsidy"`，不扣除觸發者餘額）救濟 VIP 1~3 玩家。
+   * **階梯救濟金額（定案）**：維持現行 `economy.py` 設計 `tiers = [(1, 10000), (2, 20000), (3, 30000)]`，即 VIP 1 拿 $\$10,000$、VIP 2 拿 $\$20,000$、VIP 3 拿 $\$30,000$。
+
+### 4.2 每日簽到、RNG 老虎機與活期階梯息 (`economy.py`)
+1. **基礎日薪 (`base_amount`)**：
+   * 連勝 Day 1–6：$\$10,000$
+   * 連勝滿 7 天起（$\text{streak} \ge 7$）：翻倍為 $\$20,000$
+2. **RNG 老虎機預設機率與倍率 (`DEFAULT_TALENTS`)**：
+   * `normal` ($50.0\%$)：$0.9\times \sim 1.1\times$
+   * `lucky` ($25.0\%$)：$1.5\times \sim 2.0\times$
+   * `unlucky` ($15.0\%$)：$0.4\times \sim 0.7\times$
+   * `jackpot` ($1.0\%$)：固定 $20.0\times$
+   * `redraw` ($9.0\%$)：重抽（最多連續重抽 3 次，第 4 次強制 `redraw = 0.0` 給果）
+3. **單點天賦微調**：
+   * 進攻 (Attack)：目標 $+1\%$，`redraw` $-1\%$；退守 (Defend)：目標 $-2\%$，`redraw` $+2\%$。
+   * 除 `jackpot` 外，其餘屬性物理底線皆為 $5\%$；`jackpot` 上限 $5\%$；`redraw` 上限 $15\%$。
+4. **活期階梯息（按 `bank` 分層累加計算）**：
+   * **Tier A**（$0$ 至 $\text{base\_amount} \times \text{VIP} \times 3$）：$5\%$
+   * **Tier B**（超過 Tier A 之後的 $\text{base\_amount} \times \text{VIP} \times 5$，即累計至 $8$ 倍）：$3\%$
+   * **Tier C**（超過 Tier A + Tier B 的所有餘額）：$1\%$
+   * **斷連勝懲罰**：一旦斷連勝，`base_amount` 從 $\$20,000$ 砍半回 $\$10,000$，Tier A 與 Tier B 的高息區間隨之自動砍半，多餘存款自然擠壓至 $1\%$ 低保區。
+
+### 4.3 盤口、盲盒與血月狂熱 (Betting & Blood Moon)
+1. **盤口防套利與 Formula A2**：
+   * 嚴格阻擋同一賽事雙邊下注（攔截回傳 403）；支援 8 大聯賽/盃賽篩選與 Formula A2 賠率計算。
+2. **盲盒核動力保底 (Mystery Box)**：
+   * 售價動態死鎖：$\$2,500 \times \text{VIP}$；每日物理限購：$\text{VIP} \times 2$ 次。
+   * 核動力倍率：$\text{Multiplier} = 1.5 + 3.5 \times (1 - \sqrt{r})$。非血月期間可與 P08 道具相乘疊加；血月狀態下保底強制拉升至 $3.0\times$。
+3. **終局通縮戰役 —— 血月狂熱 (The Blood Moon Fever)**：
+   * **自然點火條件**：國庫累積稅金達標 $\text{Threshold} = \min(500,000,\ 10,000 \times \text{FeverCount}^2)$ **且當日賽事 $\ge 5$ 場**。點火時物理燃燒門檻金額並將 `fever_count + 1`。
+   * **道具點火 (P02)**：設定 `force_blood_moon_next_day = True`，於隔日 07:00 HKT 強制啟動 24h 血月，**不燃燒國庫且不增加 `fever_count`**。
+   * **血月 24 小時異象**：
+     * 贏家 $0\%$ 免稅。
+     * **血月 All-in 賠率公式（V6.5 修正）**：
+       $$\text{Odds}_{\text{All-in}} = 1.0 + (\text{base\_a2} - 1.0) \times 2.20$$
+       （淨利倍率 $2.2$ 倍；血月期間全面禁用 P08 道具）。
+     * 盲盒保底強制拉升至 $3.0\times$。
+     * 敗者由系統憑空印鈔退水 $10\%$。
+     * 前端大廳 UI 強制進入深紅發光模式。
+
+### 4.4 雙預言機結算與災難復原
+* **預言機分離**：The Odds API 專責高頻開盤；API-Football 專責 07:00 HKT 結算，強制讀取 `score.fulltime`（常規 90 分鐘 + 傷停補時）。
+* **災難倒帶協議 (`/internal/revert`)**：遇預言機投毒時，透過追加 `revert_win` 負項交易無損沖銷錯誤派彩，嚴禁 `DELETE`。
+* **道具系統詳情**：完整 10 種道具規格與 5 格戰術腰帶規則，請參閱 `@docs/PROPS_SPEC.md`。
