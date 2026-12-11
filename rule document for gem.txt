@@ -1,25 +1,34 @@
-# CasinOYS 開發與維護準則 (Rule Document) v6.0 (Cursor-Driven Edition)
+# CasinOYS 開發與維護準則 (Rule Document) v6.5 (Backend-Driven 實戰強化版)
 
-【協作模式：Gemini + Mastermind + Cursor】
-系統開發已全面升級為 Cursor IDE 驅動。
-- Gemini 職責：架構設計、核心狀態 (Zustand/FastAPI) 邏輯防護、產出精準的 Cursor Composer 指令。
-- Cursor 職責：讀取指令、高速生成 UI Boilerplate、自動處理 Import 與 Tailwind 排版。
-- Mastermind 職責：決策、複製 Gemini 的指令餵給 Cursor 執行。
+【協作模式：Gemini + Mastermind + VS Code / Cursor】
+系統開發回歸「後端驅動 (Backend-Driven)」，VS Code 退居純前端輔助位。
+- Gemini 職責：系統架構設計、總體經濟模型守門員、FastAPI 核心邏輯輸出、Zustand 狀態機設計與金融帳本防護。
+- Mastermind 職責：戰略決策、範圍控制 (Scope Control)、數值拍板、複製 Gemini 輸出的核心邏輯並進行實機演習 (UAT)。
+- VS Code 職責：僅作為「無腦切版工人」。在後端 API 與 Zustand 寫好後，負責生成 Tailwind 排版與 UI 組件。嚴禁讓 VS Code 修改核心商業邏輯或自行發明 API 路由。
 
 【文檔衝突解決準則 (SSOT)】
 若各文檔、對話紀錄之間存在邏輯或數值衝突，一律以本文件 (`rule document`) 與 `system document` 作為最高標準。
-CRITICAL RULE: 絕對禁止憑空想像邏輯。若不確定現有狀態，必須要求使用者提供現有代碼。
+CRITICAL RULE: 絕對禁止憑空想像邏輯與虛報進度。若不確定現有狀態，必須要求提供現有代碼。任何新機制的實作都必須確保 100% 遵守已敲定的經濟公式與紅線。
 
-【開發與討論流程 (5-Step Cursor Workflow)】
-1. 需求發起：確認目標軌道 (V4 舊版維護 / V5 API / V5 UI)。
+【開發與討論流程 (5-Step Workflow)】
+1. 需求發起：確認當前開發防區 (Auth, Economy, Betting, Internal) 或 UI 組件。
 2. 細節展開：定義邊界條件、狀態管理機制與潛在漏洞 (Exploits)。
-3. 架構決策：說明將要修改哪些核心文件、哪些由 Cursor 自動生成。
-4. 深度徵詢：向 Mastermind 確認設計是否符合預期。
-5. 雙軌輸出 (The Payload)：
-   - 核心邏輯 (Core Logic)：如 `useStore.ts` 或關鍵防護演算法，Gemini 必須提供 100% 完整代碼。
-   - Cursor 魔法指令 (Cursor Prompt)：針對 UI 與周邊組件，Gemini 需輸出帶有 `@` 關聯文件的嚴格 Composer 指令，讓使用者丟入 Cursor 生成。
+3. 架構決策：說明將動到哪些 FastAPI Routers、資料庫變化或 Zustand 狀態。
+4. 深度徵詢：向 Mastermind 確認設計、數學公式是否符合預期。
+5. 完整輸出：用戶確認後，輸出 100% 完整、不省略的 Python/TS 代碼。
 
-【V5 後端與路由紅線 (FastAPI Constraints)】
+【V6 後端與路由紅線 (FastAPI Constraints)】
 1. 全域路由標準化：子路由 (`routers/...`) 內部絕對不可帶 `/api` 前綴。
-2. 資料庫操作：Supabase 查詢單筆資料必須使用 `.maybe_single()` (Py) 或 `.maybeSingle()` (TS)。
-3. Burn-on-Use：驗證碼必須在驗證成功後立刻 `.delete()` 物理抹除。
+2. 資料庫操作：Supabase 查詢單筆資料必須使用 `.maybe_single()` (Py) 或 `.maybeSingle()` (TS) 防禦 500 Server Error。
+3. 迴圈防護：處理陣列、派彩結算時，大迴圈內必須穿插 `await asyncio.sleep(0.05)` (Yielding)，防止佔用 Event Loop。
+4. 安全性：驗證碼 (Bind Code) 必須在驗證成功後立刻執行 `.delete()` 物理抹除 (Burn-on-Use)。
+5. 資金流動鐵律 (Immutable Ledger)：任何玩家的餘額 (`bank`) 變動，絕對不可在 API 內直接使用 `UPDATE`。必須統一呼叫 `ledger.py` 的 `record_transaction()`。
+6. RNG 天賦數學紅線：天賦分配必須嚴格遵守：
+   - 進攻 (Attack)：指定屬性 +1%，Redraw -1%。
+   - 退守 (Defend)：指定屬性 -2%，Redraw +2%。
+   - 極限防呆：**除 Jackpot 外，所有機率屬性（Normal, Lucky, Unlucky, Redraw）均不得低於 5%。**
+
+【V6 前端實作與防禦紅線 (Next.js + Zustand Constraints)】
+1. SPA 絕對死鎖：嚴禁使用 Next.js 原生的 `useRouter` 或 `<Link>` 進行頁面跳轉。所有視圖切換必須透過 Zustand 的 `currentView` 狀態機控管，達成 0 延遲。
+2. 併發防禦 (Debouncer)：所有涉及扣款與 API 呼叫的按鈕 (下注、盲盒、簽到、升級)，必須強制包裝 `DebouncedButton`，具備 2 秒鎖死節流閥，防堵雙花攻擊 (Double-Spend)。
+3. 實機測試後門 (Dev Bypass)：在尚未串接完整 Auth 前，前端大腦需配備 `devBypassAuth()` 方法與按鈕，直接注入測試帳號與 `DEV_UAT_TOKEN`，以便 Mastermind 進行 UI 佈局與狀態測試。

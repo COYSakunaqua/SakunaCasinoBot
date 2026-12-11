@@ -1,228 +1,445 @@
+# backend/routers/betting.py
 import math
-import os
 import random
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
-from fastapi import APIRouter, Depends, Header, HTTPException
+import re
+from typing import Optional, Union
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
-# 假設您的依賴位於 backend/utils/dependencies.py
 from backend.utils.dependencies import get_current_user, supabase
+from backend.utils.ledger import record_transaction, is_blood_moon_active
+from backend.routers.props import DEFAULT_ACTIVE_BUFFS, process_matured_vaults
 
+# V6 規範：路由內部不帶 /api 前綴
 router = APIRouter(prefix="/betting", tags=["Betting"])
+optional_security = HTTPBearer(auto_error=False)
 
-class BetRequest(BaseModel):
-    match_id: str
-    option_id: str
+# --- Pydantic 請求模型 ---
+class PlaceBetRequest(BaseModel):
+    event_id: Union[int, str]
+    choice: str       # 'A', 'B', 'C'
     amount: int
     is_all_in: bool = False
 
-class CashoutRequest(BaseModel):
-    bet_id: str
-
-def check_fever_time():
+# --- 聯賽標籤解析輔助函數 ---
+def extract_league_and_title(raw_title: str) -> tuple[str, str]:
     """
-    直連 DB 計算 M0 判斷是否觸發 Blood Moon 狂熱。
-    為避免海量負載，此處使用精簡的聚合運算，未來可轉移至 Redis。
+    從賽事 title 提取聯賽標籤 (如 '[EPL] Arsenal vs Tottenham' -> ('EPL', 'Arsenal vs Tottenham'))。
+    若舊賽事無前綴，預設歸類為 'MATCH'。
     """
-    try:
-        users = supabase.table("Users").select("bank").execute()
-        user_list = getattr(users, 'data', []) if users else []
-        current_m0 = sum(u.get("bank", 0) for u in user_list)
+    if not raw_title:
+        return ("MATCH", "Unknown Match")
+    m = re.match(r"^\[([A-Z0-9_]+)\]\s*(.+)$", raw_title.strip())
+    if m:
+        return (m.group(1), m.group(2))
+    return ("MATCH", raw_title.strip())
 
-        fever_count = 1 # 若有 Settings 表可擴充
-        threshold = min(500000, 10000 * (fever_count ** 2))
-        
-        return current_m0 >= threshold and threshold > 0
-    except Exception as e:
-        print(f"Fever check error: {e}")
-        return False
+# --- 核心賠率計算輔助函數 (配方 A2：壓低無腦強隊、指數拉高冷門弱隊) ---
+def get_standard_odds(raw_odds: float, is_p08_boosted: bool = False) -> float:
+    """
+    【V6.5 配方 A2 強弱極端化賠率公式】：
+    Base = 1.0 + 1.05 * ((raw_odds - 1.0) ^ 1.18)
+    - 超強必勝隊 (1.20x -> 1.16x) 微幅壓縮蚊子肉
+    - 勢均力敵盤 (2.00x -> 2.05x) 維持加薪
+    - 弱隊與大冷門 (6.00x -> 8.02x, 10.0x -> 15.04x) 指數級狂飆！
+    若該場賽事已被玩家使用 P08 強化 (且當前非血月期間)，總賠率再直接 x1.5！
+    """
+    if not raw_odds or float(raw_odds) <= 1.01:
+        base = 1.01
+    else:
+        net_raw = float(raw_odds) - 1.0
+        base = round(1.0 + 1.05 * (net_raw ** 1.18), 2)
+        base = max(1.01, base)
+
+    if is_p08_boosted and not is_blood_moon_active():
+        return round(base * 1.5, 2)
+    return base
+
+def get_locked_odds(raw_odds: float, is_fever_time: bool, is_all_in: bool, is_p08_boosted: bool = False) -> float:
+    """
+    計算最終寫入注單的鎖定賠率：
+    - 先以配方 A2 算出強弱拉伸後的標準基底賠率 (base_a2)
+    - 若血月期間且 All-in：淨利潤在 A2 基底上再放大 (1 + (base_a2 - 1) * 2.20)，且血月期間 P08 不生效
+    - 平時：直接採用 get_standard_odds (含 P08 x1.5 判定)
+    """
+    if not raw_odds or float(raw_odds) <= 1.01:
+        return 1.01
+    if is_fever_time and is_all_in:
+        base_a2 = get_standard_odds(raw_odds, is_p08_boosted=False)
+        return round(1.0 + (base_a2 - 1.0) * 2.20, 2)
+    return get_standard_odds(raw_odds, is_p08_boosted=is_p08_boosted)
+
+# --- API 端點 ---
 
 @router.get("/matches")
-async def get_active_matches():
-    """獲取大廳可用之盤口賽事"""
-    res = supabase.table("Matches").select("*").eq("is_active", True).execute()
-    return res.data or []
+async def get_active_matches(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(optional_security)
+):
+    """
+    獲取大廳可用之盤口賽事 (status = 0)。
+    自動帶出 league 分類標籤與配方 A2 賠率 (若玩家有 P08 強化則自動 x1.5)。
+    """
+    await process_matured_vaults()
+    boosted_set = set()
+
+    if credentials:
+        try:
+            u_ctx = await get_current_user(credentials)
+            u_res = supabase.table("Users").select("active_buffs").eq("app_uuid", u_ctx.id).maybe_single().execute()
+            u_data = getattr(u_res, "data", None) if u_res else None
+            if u_data:
+                buffs = u_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS
+                boosted_set = {int(x) for x in (buffs.get("boosted_matches") or [])}
+        except Exception:
+            pass
+
+    res = supabase.table("Events").select("*").eq("status", 0).order("commence_time", desc=False).execute()
+    events = getattr(res, "data", []) if res else []
+    is_fever = is_blood_moon_active()
+
+    formatted_events = []
+    for ev in events:
+        ev_copy = dict(ev)
+        eid = int(ev["event_id"])
+        is_boosted = (eid in boosted_set) and (not is_fever)
+
+        league_code, clean_title = extract_league_and_title(ev.get("title", ""))
+
+        raw_a = float(ev.get("odds_a") or 1.0)
+        raw_b = float(ev.get("odds_b") or 1.0)
+        raw_c = float(ev.get("odds_c") or 1.0)
+
+        ev_copy["league"] = league_code
+        ev_copy["clean_title"] = clean_title
+        ev_copy["raw_odds_a"] = raw_a
+        ev_copy["raw_odds_b"] = raw_b
+        ev_copy["raw_odds_c"] = raw_c
+        ev_copy["is_p08_boosted"] = is_boosted
+        ev_copy["odds_a"] = get_standard_odds(raw_a, is_p08_boosted=is_boosted)
+        ev_copy["odds_b"] = get_standard_odds(raw_b, is_p08_boosted=is_boosted)
+        ev_copy["odds_c"] = get_standard_odds(raw_c, is_p08_boosted=is_boosted)
+        formatted_events.append(ev_copy)
+
+    return formatted_events
 
 @router.get("/my_bets")
 async def get_my_bets(user = Depends(get_current_user)):
-    """獲取玩家當前未結算之期貨訂單 (供衍生品面板使用)"""
-    app_uuid = user.id
-    res = supabase.table("Bets").select("id, match_id, option_id, amount, odds, status, is_mystery_box").eq("app_uuid", app_uuid).eq("status", 0).execute()
-    
-    bets = []
-    for b in (res.data or []):
-        bets.append({
-            "id": str(b["id"]),
-            "match_id": str(b["match_id"] if "match_id" in b else b.get("event_id")), # 兼容雙軌欄位
-            "team_selected": b.get("option_id", b.get("choice")),
-            "amount": b["amount"],
-            "expected_payout": int(b["amount"] * (b.get("odds") or b.get("locked_odds", 1.0))),
-            "status": "pending"
-        })
-    return bets
-
-@router.get("/history")
-async def get_bet_history(user = Depends(get_current_user)):
-    """獲取已結算或已套現的歷史訂單 (status != 0)。"""
+    """
+    獲取玩家最近 10 筆注單 (包含待結算 status=0、已贏 status=1、已輸 status=-1)，
+    並回傳每筆注單的賽事名稱、投入本金 (paid)、收回派彩 (income) 與淨損益 (net)！
+    """
     app_uuid = user.id
     res = (
         supabase.table("Bets")
-        .select("id, match_id, option_id, amount, odds, status, is_mystery_box, created_at")
+        .select("*")
         .eq("app_uuid", app_uuid)
-        .neq("status", 0)
-        .order("created_at", desc=True)
-        .limit(100)
+        .order("bet_id", desc=True)
+        .limit(10)
         .execute()
     )
+    raw_bets = getattr(res, "data", []) if res else []
+    if not raw_bets:
+        return []
+
+    # 查詢對應的賽事標題與賽果
+    event_ids = list({int(b["event_id"]) for b in raw_bets if b.get("event_id") is not None})
+    ev_map = {}
+    if event_ids:
+        ev_resp = supabase.table("Events").select("event_id, title, status, winning_choice").in_("event_id", event_ids).execute()
+        for e in (getattr(ev_resp, "data", []) if ev_resp else []):
+            ev_map[int(e["event_id"])] = e
+
+    # 查詢該玩家在這些賽事中的實際派彩或退水交易紀錄 (精確反映扣稅與 P01 吸血後的實拿金額)
+    event_id_strs = [str(eid) for eid in event_ids]
+    tx_by_event = {}
+    if event_id_strs:
+        tx_resp = (
+            supabase.table("Transactions")
+            .select("event_id, tx_type, amount")
+            .eq("app_uuid", app_uuid)
+            .in_("event_id", event_id_strs)
+            .in_("tx_type", ["bet_win", "blood_moon_rebate", "revert_win", "revert_rebate"])
+            .execute()
+        )
+        for t in (getattr(tx_resp, "data", []) if tx_resp else []):
+            eid_str = str(t.get("event_id"))
+            tx_by_event[eid_str] = tx_by_event.get(eid_str, 0) + int(t.get("amount") or 0)
 
     bets = []
-    for b in (res.data or []):
-        db_status = b.get("status", 1)
-        frontend_status = "cashed_out" if db_status == 2 else "settled"
-        active_odds = b.get("odds", b.get("locked_odds", 1.0))
+    for b in raw_bets:
+        eid = int(b["event_id"])
+        eid_str = str(eid)
+        ev_info = ev_map.get(eid, {})
+        raw_title = ev_info.get("title") or f"Match #{eid}"
+        league_code, clean_title = extract_league_and_title(raw_title)
+
+        paid = int(b["amount"])
+        locked_odds = float(b.get("locked_odds", 1.0))
+        expected_gross = int(paid * locked_odds)
+        b_status_code = int(b.get("status") or 0)
+
+        if b_status_code == 0:
+            status_label = "pending"
+            income_val = expected_gross
+            net_val = expected_gross - paid
+        elif b_status_code == 1:
+            status_label = "won"
+            # 若 Transactions 有實際入帳紀錄則取實拿金額，否則回退顯示 expected_gross
+            actual_in = tx_by_event.get(eid_str)
+            income_val = actual_in if (actual_in is not None and actual_in >= 0) else expected_gross
+            net_val = income_val - paid
+        else:
+            status_label = "lost"
+            actual_rebate = tx_by_event.get(eid_str, 0)
+            income_val = max(0, actual_rebate)
+            net_val = income_val - paid
+
         bets.append({
-            "id": str(b["id"]),
-            "match_id": str(b.get("match_id") or b.get("event_id", "")),
-            "team_selected": b.get("option_id", b.get("choice", "—")),
-            "amount": b["amount"],
-            "expected_payout": int(b["amount"] * active_odds),
-            "status": frontend_status,
+            "id": str(b["bet_id"]),
+            "event_id": eid_str,
+            "league": league_code,
+            "event_title": clean_title,
+            "choice": b.get("choice"),
+            "amount": paid,
+            "paid": paid,
+            "locked_odds": locked_odds,
+            "expected_payout": expected_gross,
+            "income": income_val,
+            "net": net_val,
+            "is_mystery_box": bool(b.get("is_mystery_box", False)),
+            "status": status_label,
         })
     return bets
 
 @router.post("/place_bet")
-async def place_bet(payload: BetRequest, user = Depends(get_current_user)):
+async def place_bet(req: PlaceBetRequest, user = Depends(get_current_user)):
     """
-    常規盤口下注。
-    防禦邊界：防套利過濾、常規 +20% 增益、狂熱日 All-In +60% 增益。
+    標準下注端點：
+    - 嚴格防套利 (同一場賽事僅能押注單一方向)
+    - 採用配方 A2 強弱極端化賠率；若該場次有 P08 強化 (非血月) 則總賠率 x1.5
     """
+    await process_matured_vaults()
     app_uuid = user.id
-    
-    user_res = supabase.table("Users").select("bank").eq("app_uuid", app_uuid).maybe_single().execute()
-    if not user_res or not user_res.data:
-        raise HTTPException(status_code=404, detail="User not found or unlinked.")
-    user_db = user_res.data
-    
-    if payload.amount <= 0 or user_db["bank"] < payload.amount:
-        raise HTTPException(status_code=400, detail="Invalid amount or insufficient funds.")
-        
-    if payload.is_all_in and payload.amount != user_db["bank"]:
-        raise HTTPException(status_code=400, detail="All-in flag requires full balance.")
 
-    # 1. 嚴格防套利：單場單注
-    existing_bet = supabase.table("Bets").select("id").eq("app_uuid", app_uuid).eq("match_id", payload.match_id).execute()
-    if existing_bet.data:
-        raise HTTPException(status_code=403, detail="Anti-Arbitrage triggered. Single bet per match allowed.")
+    if req.amount <= 0:
+        raise HTTPException(status_code=400, detail="下注金額必須大於 0。")
+    if req.choice not in ["A", "B", "C"]:
+        raise HTTPException(status_code=400, detail="無效的下注選項 (僅限 A, B, C)。")
 
-    original_odds = 2.0 # 暫定，未來應由賽事資料庫取得
-    is_fever_time = check_fever_time() 
+    try:
+        target_event_id = int(req.event_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="無效的 event_id 格式。")
 
-    # 3. 賠率增益判定
-    boost_multiplier = 1.6 if (is_fever_time and payload.is_all_in) else 1.2
-    boosted_odds = round(1 + (original_odds - 1) * boost_multiplier, 2)
+    event_resp = (
+        supabase.table("Events")
+        .select("*")
+        .eq("event_id", target_event_id)
+        .eq("status", 0)
+        .maybe_single()
+        .execute()
+    )
+    event_data = getattr(event_resp, "data", None) if event_resp else None
+    if not event_data:
+        raise HTTPException(status_code=404, detail="賽事已關閉、不存在或已結算，無法下注。")
 
-    # 4. DB 寫入
-    new_bank = user_db["bank"] - payload.amount
-    supabase.table("Users").update({"bank": new_bank}).eq("app_uuid", app_uuid).execute()
-    
+    # 防套利檢查 (Anti-Arbitrage)
+    existing_bets_resp = (
+        supabase.table("Bets")
+        .select("choice")
+        .eq("app_uuid", app_uuid)
+        .eq("event_id", target_event_id)
+        .execute()
+    )
+    existing_bets = getattr(existing_bets_resp, "data", []) if existing_bets_resp else []
+    if existing_bets:
+        first_choice = existing_bets[0]["choice"]
+        if req.choice != first_choice:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Anti-Arbitrage triggered. 拒絕雙邊套利！你在此賽事已經押注了選項 {first_choice}。",
+            )
+
+    user_resp = supabase.table("Users").select("bank, active_buffs").eq("app_uuid", app_uuid).maybe_single().execute()
+    user_data = getattr(user_resp, "data", None) if user_resp else None
+    if not user_data:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    current_bank = int(user_data.get("bank") or 0)
+    if current_bank < req.amount:
+        raise HTTPException(status_code=400, detail="銀行存款不足。")
+    if req.is_all_in and req.amount != current_bank:
+        raise HTTPException(status_code=400, detail="All-in 標記必須一次押注全額存款。")
+
+    active_buffs = user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS
+    boosted_matches = {int(x) for x in (active_buffs.get("boosted_matches") or [])}
+    is_p08_boosted = target_event_id in boosted_matches
+
+    raw_odds = (
+        event_data["odds_a"]
+        if req.choice == "A"
+        else event_data["odds_b"]
+        if req.choice == "B"
+        else event_data["odds_c"]
+    )
+    is_fever_time = is_blood_moon_active()
+    locked_odds = get_locked_odds(raw_odds, is_fever_time, req.is_all_in, is_p08_boosted=is_p08_boosted)
+
+    ledger_res = record_transaction(
+        app_uuid=app_uuid,
+        tx_type="bet_place",
+        amount=-req.amount,
+        target_uuid="SYSTEM_ESCROW",
+        event_id=str(target_event_id),
+    )
+    if not ledger_res["success"]:
+        raise HTTPException(status_code=500, detail="下注扣款記帳失敗。")
+
     supabase.table("Bets").insert({
-        "app_uuid": app_uuid, 
-        "match_id": payload.match_id, 
-        "option_id": payload.option_id,
-        "amount": payload.amount, 
-        "odds": boosted_odds, 
-        "status": 0, 
-        "is_mystery_box": False
+        "app_uuid": app_uuid,
+        "event_id": target_event_id,
+        "choice": req.choice,
+        "amount": req.amount,
+        "locked_odds": locked_odds,
+        "status": 0,
+        "is_mystery_box": False,
     }).execute()
 
-    return {"message": "Bet placed", "odds": boosted_odds, "new_bank": new_bank}
+    expected_income = int(req.amount * locked_odds)
+    expected_net = expected_income - req.amount
 
-@router.post("/cashout")
-async def cashout(payload: CashoutRequest, user = Depends(get_current_user)):
-    """
-    衍生品中心：期貨預支，75折貼現。
-    """
-    app_uuid = user.id
-    
-    bet_res = supabase.table("Bets").select("*").eq("id", payload.bet_id).eq("app_uuid", app_uuid).eq("status", 0).maybe_single().execute()
-    if not bet_res or not bet_res.data:
-        raise HTTPException(status_code=404, detail="Active bet not found, already settled, or does not belong to you.")
-    
-    bet_data = bet_res.data
-    
-    # 兼容舊版欄位 locked_odds / 新版 odds
-    active_odds = bet_data.get("odds", bet_data.get("locked_odds", 1.0))
-    expected_payout = bet_data["amount"] * active_odds
-    cashout_amount = int(expected_payout * 0.75)
-    
-    user_res = supabase.table("Users").select("bank").eq("app_uuid", app_uuid).maybe_single().execute()
-    if not user_res or not user_res.data:
-        raise HTTPException(status_code=404, detail="User not found.")
-        
-    new_bank = user_res.data["bank"] + cashout_amount
-    
-    supabase.table("Users").update({"bank": new_bank}).eq("app_uuid", app_uuid).execute()
-    supabase.table("Bets").update({"status": 2}).eq("id", payload.bet_id).execute()
-    
-    return {"message": "Cashed out successfully", "cashed_out_amount": cashout_amount, "new_bank": new_bank}
+    return {
+        "message": "下注成功",
+        "event_id": str(target_event_id),
+        "choice": req.choice,
+        "amount": req.amount,
+        "locked_odds": locked_odds,
+        "expected_income": expected_income,
+        "expected_net": expected_net,
+        "p08_boost_applied": bool(is_p08_boosted and not is_fever_time),
+        "blood_moon_all_in_boost": bool(is_fever_time and req.is_all_in),
+        "new_bank": ledger_res["new_bank"],
+    }
 
 @router.post("/mystery_box")
-async def buy_mystery_box(user = Depends(get_current_user)):
+async def mystery_box(user = Depends(get_current_user)):
     """
-    購買衍生品盲盒。
-    包含：VIP 每日物理限購鎖、狂熱核動力倍率。
+    核動力盲盒端點：
+    - VIP 1~4 禁購；VIP 5 限購 1 次... 最高每日 5 次
+    - 售價：平時 $5,000 * VIP；連勝滿 7 天 $10,000 * VIP
+    - 基底賠率直接採用配方 A2 強弱拉伸賠率 (若抽中 P08 強化過的賽事且非血月，再自動疊加 x1.5)！
     """
+    await process_matured_vaults()
     app_uuid = user.id
-    hkt_tz = ZoneInfo("Asia/Hong Kong")
-    now_hkt = datetime.now(hkt_tz)
-    start_of_day = now_hkt.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
-    
-    user_res = supabase.table("Users").select("bank, daily_lvl, is_streak").eq("app_uuid", app_uuid).maybe_single().execute()
-    if not user_res or not user_res.data:
-        raise HTTPException(status_code=404, detail="User not found.")
-        
-    user_db = user_res.data
-    vip_lvl = user_db.get("daily_lvl", 0)
-    is_fever_time = check_fever_time()
 
-    daily_limit = max(2, vip_lvl * 2)
-
-    box_query = supabase.table("Bets")\
-        .select("id", count="exact")\
-        .eq("app_uuid", app_uuid)\
-        .eq("is_mystery_box", True)\
-        .gte("created_at", start_of_day)\
+    user_resp = (
+        supabase.table("Users")
+        .select("bank, daily_lvl, current_streak, daily_mystery_count, active_buffs")
+        .eq("app_uuid", app_uuid)
+        .maybe_single()
         .execute()
-        
-    today_box_count = box_query.count if box_query.count else 0
-    if today_box_count >= daily_limit:
-        raise HTTPException(status_code=403, detail=f"Daily Mystery Box limit reached ({daily_limit}).")
+    )
+    user_data = getattr(user_resp, "data", None) if user_resp else None
+    if not user_data:
+        raise HTTPException(status_code=404, detail="User not found")
 
-    base_amount = 20000 if user_db.get("is_streak") else 10000
-    box_price = int((base_amount * vip_lvl) / 4)
-    if user_db["bank"] < box_price:
-        raise HTTPException(status_code=400, detail="Insufficient funds.")
+    current_vip = int(user_data.get("daily_lvl") or 1)
+    current_bank = int(user_data.get("bank") or 0)
+    current_streak = int(user_data.get("current_streak") or 0)
+    mystery_count = int(user_data.get("daily_mystery_count") or 0)
+    active_buffs = user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS
+    boosted_matches = {int(x) for x in (active_buffs.get("boosted_matches") or [])}
 
-    r = random.uniform(0, 1)
+    if current_vip < 5:
+        raise HTTPException(
+            status_code=403,
+            detail=f"VIP 權限不足！核動力盲盒僅對 VIP 5 以上開放 (當前為 VIP {current_vip})。",
+        )
+
+    max_limit = min(5, current_vip - 4)
+    if mystery_count >= max_limit:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Daily Mystery Box limit reached. 盲盒限購防護：VIP {current_vip} 每日限購 {max_limit} 次，你今日已達上限。",
+        )
+
+    unit_cost = 10000 if current_streak >= 7 else 5000
+    cost = unit_cost * current_vip
+    if current_bank < cost:
+        raise HTTPException(status_code=400, detail=f"資金不足，購買盲盒需要 ${cost:,}。")
+
+    events_resp = supabase.table("Events").select("*").eq("status", 0).execute()
+    events_data = getattr(events_resp, "data", []) if events_resp else []
+    if not events_data:
+        raise HTTPException(status_code=400, detail="目前沒有待開賽的盤口，無法抽取盲盒。")
+
+    bets_resp = supabase.table("Bets").select("event_id").eq("app_uuid", app_uuid).eq("status", 0).execute()
+    bet_event_ids = {
+        int(b["event_id"])
+        for b in (getattr(bets_resp, "data", []) if bets_resp else [])
+        if b.get("event_id") is not None
+    }
+
+    available_events = [e for e in events_data if int(e["event_id"]) not in bet_event_ids]
+    if not available_events:
+        raise HTTPException(
+            status_code=403,
+            detail="為防止對沖套利，你已經在所有待開賽事中下過注，暫時無空餘賽事可供盲盒狙擊。",
+        )
+
+    event = random.choice(available_events)
+    chosen_eid = int(event["event_id"])
+    choice = random.choice(["A", "B", "C"])
+    raw_odds = event["odds_a"] if choice == "A" else event["odds_b"] if choice == "B" else event["odds_c"]
+
+    is_fever_time = is_blood_moon_active()
+    is_p08_boosted = (chosen_eid in boosted_matches) and (not is_fever_time)
+    base_odds = get_standard_odds(raw_odds, is_p08_boosted=is_p08_boosted)
+
+    r = random.random()
     if is_fever_time:
-        multiplier = round(3.0 + 4.0 * (1 - math.sqrt(r)), 2) 
+        multiplier = round(3.0 + 4.0 * (1.0 - math.sqrt(r)), 2)
     else:
-        multiplier = round(1.5 + 3.5 * (1 - math.sqrt(r)), 2) 
-        
-    base_odds = 2.0
+        multiplier = round(1.5 + 3.5 * (1.0 - math.sqrt(r)), 2)
+
     final_odds = round(base_odds * multiplier, 2)
 
-    new_bank = user_db["bank"] - box_price
-    supabase.table("Users").update({"bank": new_bank}).eq("app_uuid", app_uuid).execute()
+    ledger_res = record_transaction(
+        app_uuid=app_uuid,
+        tx_type="mystery_box",
+        amount=-cost,
+        target_uuid="SYSTEM_ESCROW",
+        event_id=str(chosen_eid),
+    )
+    if not ledger_res["success"]:
+        raise HTTPException(status_code=500, detail="盲盒扣款記帳失敗。")
+
+    new_mystery_count = mystery_count + 1
+    supabase.table("Users").update({
+        "daily_mystery_count": new_mystery_count,
+    }).eq("app_uuid", app_uuid).execute()
+
     supabase.table("Bets").insert({
-        "app_uuid": app_uuid, 
-        "match_id": "sys_mystery", 
-        "option_id": "sys_random",
-        "amount": box_price, 
-        "odds": final_odds, 
-        "status": 0, 
-        "is_mystery_box": True
+        "app_uuid": app_uuid,
+        "event_id": chosen_eid,
+        "choice": choice,
+        "amount": cost,
+        "locked_odds": final_odds,
+        "status": 0,
+        "is_mystery_box": True,
     }).execute()
 
-    return {"message": "Box purchased!", "multiplier": multiplier, "final_odds": final_odds, "new_bank": new_bank}
+    return {
+        "message": "盲盒注單開啟成功！",
+        "event_id": str(chosen_eid),
+        "event_title": event["title"],
+        "choice": choice,
+        "cost": cost,
+        "p08_boost_applied": is_p08_boosted,
+        "base_odds": base_odds,
+        "multiplier": multiplier,
+        "final_odds": final_odds,
+        "new_bank": ledger_res["new_bank"],
+        "remaining_chances": max_limit - new_mystery_count,
+    }

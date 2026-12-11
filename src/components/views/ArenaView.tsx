@@ -1,0 +1,834 @@
+// src/components/views/ArenaView.tsx
+'use client';
+
+import React, { useState, useEffect, useMemo } from 'react';
+import { useStore } from '@/store/useStore';
+import { DebouncedButton } from '@/components/DebouncedButton';
+import { PropItem, PendingEffect, MatchEvent } from '@/types/casino';
+
+export const ArenaView: React.FC = () => {
+  const {
+    user,
+    system,
+    matches,
+    myBets,
+    inventory,
+    pendingEffects,
+    activeBuffs,
+    targetablePlayers,
+    spyResultModal,
+    closeSpyModal,
+    placeBet,
+    buyMysteryBox,
+    useProp,
+  } = useStore();
+
+  // 頂部篩選器狀態：'ALL' | 動態聯賽代碼 ('EPL', 'UCL'...) | 'LAST_10_BETS'
+  const [activeFilter, setActiveFilter] = useState<string>('ALL');
+
+  // 當前選中的球賽與選項 ('A' | 'B' | 'C')
+  const [selectedMatchId, setSelectedMatchId] = useState<number | null>(null);
+  const [selectedChoice, setSelectedChoice] = useState<'A' | 'B' | 'C' | null>(null);
+  const [betAmountStr, setBetAmountStr] = useState<string>('');
+  const [isAllIn, setIsAllIn] = useState<boolean>(false);
+
+  // 懸浮戰術腰帶選中道具狀態
+  const [selectedProp, setSelectedProp] = useState<PropItem | null>(null);
+  const [targetUsername, setTargetUsername] = useState<string>('');
+  const [delayHours, setDelayHours] = useState<number>(0);
+  const [targetEventId, setTargetEventId] = useState<string>('');
+  const [nowMs, setNowMs] = useState<number>(Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const vipNum = user?.vip ?? 1;
+  const streakNum = user?.streak ?? 0;
+  const bankAmount = user?.bank ?? 0;
+  const mysteryCount = user?.daily_mystery_count ?? 0;
+  const isBloodMoon = Boolean(system?.is_blood_moon);
+
+  // 計算核動力盲盒限額與動態售價
+  const isMysteryUnlocked = vipNum >= 5;
+  const maxMysteryQuota = isMysteryUnlocked ? Math.min(5, vipNum - 4) : 0;
+  const remainingMysteryQuota = Math.max(0, maxMysteryQuota - mysteryCount);
+  const mysteryRollCost = (streakNum >= 7 ? 10000 : 5000) * vipNum;
+
+  // 動態提取當日所有待開賽事中出現的聯賽/盃賽清單
+  const availableLeagues = useMemo(() => {
+    const set = new Set<string>();
+    (matches || []).forEach((m) => {
+      if (m.league) set.add(m.league);
+    });
+    return Array.from(set);
+  }, [matches]);
+
+  // 找出玩家目前未結算注單中已押注過的賽事方向 (防套利前端鎖定提示)
+  const lockedChoiceByEvent = useMemo(() => {
+    const map: Record<string, 'A' | 'B' | 'C'> = {};
+    (myBets || []).forEach((b) => {
+      if (b.status === 'pending' && b.event_id) {
+        map[String(b.event_id)] = b.choice;
+      }
+    });
+    return map;
+  }, [myBets]);
+
+  // 根據頂部篩選器過濾球賽列表
+  const filteredMatches = useMemo(() => {
+    if (activeFilter === 'ALL') return matches || [];
+    return (matches || []).filter((m) => (m.league || 'MATCH') === activeFilter);
+  }, [matches, activeFilter]);
+
+  // 計算當前展開下注抽屜的鎖定賠率、預計總派彩 (EST. INCOME) 與預計淨利 (EST. NET)
+  const betPreview = useMemo(() => {
+    if (selectedMatchId === null || !selectedChoice) return null;
+    const match = matches.find((m) => m.event_id === selectedMatchId);
+    if (!match) return null;
+
+    const cleanAmt = parseInt(betAmountStr.replace(/[^0-9]/g, ''), 10) || 0;
+    const displayOdds =
+      selectedChoice === 'A'
+        ? match.odds_a
+        : selectedChoice === 'B'
+        ? match.odds_b
+        : match.odds_c;
+
+    // 若血月期間且勾選 All-in，賠率套用血月暴擊公式
+    let effectiveOdds = displayOdds;
+    if (isBloodMoon && isAllIn) {
+      const rawOdds =
+        selectedChoice === 'A'
+          ? match.raw_odds_a
+          : selectedChoice === 'B'
+          ? match.raw_odds_b
+          : match.raw_odds_c;
+      const baseA2 =
+        rawOdds > 1.01 ? Math.round((1.0 + 1.05 * Math.pow(rawOdds - 1.0, 1.18)) * 100) / 100 : 1.01;
+      effectiveOdds = Math.round((1.0 + (baseA2 - 1.0) * 2.2) * 100) / 100;
+    }
+
+    const estIncome = Math.floor(cleanAmt * effectiveOdds);
+    const estNet = estIncome - cleanAmt;
+
+    return {
+      amount: cleanAmt,
+      effectiveOdds,
+      estIncome,
+      estNet,
+    };
+  }, [selectedMatchId, selectedChoice, betAmountStr, isAllIn, isBloodMoon, matches]);
+
+  // 處理懸浮 5 格戰術腰帶資料
+  const activeEffectSlots: PendingEffect[] = pendingEffects.filter((eff) => {
+    if (eff.effect_type === 'P04_CAPSULE' || eff.effect_type === 'P05_HEIST') return true;
+    if (eff.effect_type === 'P01_LEECH') {
+      return eff.expires_at ? new Date(eff.expires_at).getTime() > nowMs : true;
+    }
+    return false;
+  });
+
+  const isTaxFreeActive = Boolean(
+    activeBuffs?.tax_free_until && new Date(activeBuffs.tax_free_until).getTime() > nowMs
+  );
+
+  const totalUsedSlots =
+    inventory.length + activeEffectSlots.length + (isTaxFreeActive ? 1 : 0);
+
+  const formatShortCountdown = (isoStr?: string | null) => {
+    if (!isoStr) return '0h';
+    const diffSec = Math.max(0, Math.floor((new Date(isoStr).getTime() - nowMs) / 1000));
+    if (diffSec >= 3600) return `${Math.floor(diffSec / 3600)}h`;
+    return `${Math.floor(diffSec / 60)}m`;
+  };
+
+  type BeltSlot =
+    | { type: 'PROP'; data: PropItem }
+    | { type: 'EFFECT'; data: PendingEffect }
+    | { type: 'SHIELD'; until: string }
+    | { type: 'EMPTY' };
+
+  const slots: BeltSlot[] = [];
+  inventory.forEach((item) => {
+    if (slots.length < 5) slots.push({ type: 'PROP', data: item });
+  });
+  activeEffectSlots.forEach((eff) => {
+    if (slots.length < 5) slots.push({ type: 'EFFECT', data: eff });
+  });
+  if (isTaxFreeActive && activeBuffs.tax_free_until && slots.length < 5) {
+    slots.push({ type: 'SHIELD', until: activeBuffs.tax_free_until });
+  }
+  while (slots.length < 5) {
+    slots.push({ type: 'EMPTY' });
+  }
+
+  return (
+    <>
+      <main className="relative z-20 flex-1 overflow-y-auto pb-48 space-y-4 p-4 text-xs font-mono">
+        {/* SECTION 1: NUCLEAR MYSTERY BOX TERMINAL */}
+        <section className="bg-black/50 backdrop-blur-md border border-white/10 border-l-2 border-l-amber-500 p-4 space-y-3 relative group">
+          <div className="absolute top-0 right-0 w-2 h-2 border-t border-r border-amber-500/60"></div>
+          <div className="absolute bottom-0 right-0 w-2 h-2 border-b border-r border-white/20"></div>
+
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="w-1.5 h-1.5 bg-amber-500"></span>
+              <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-400 font-semibold">
+                // NUCLEAR_MYSTERY_SNIPER{' '}
+                <span className="text-amber-400/90">(VIP_5+)</span>
+              </span>
+            </div>
+            <span className="text-[9px] tracking-wider px-2 py-0.5 bg-amber-500/10 border border-amber-500/30 text-amber-300">
+              {isMysteryUnlocked
+                ? `QUOTA: ${remainingMysteryQuota}/${maxMysteryQuota} REMAINING`
+                : 'LOCKED (VIP < 5)'}
+            </span>
+          </div>
+
+          <div className="bg-zinc-950/70 border border-white/5 p-3 flex flex-col gap-2">
+            <div className="flex items-baseline justify-between">
+              <span className="text-[10px] uppercase tracking-[0.15em] text-zinc-500">
+                // ROLL_COST {streakNum >= 7 ? '(7D_STREAK 2X)' : ''}
+              </span>
+              <span className="text-sm font-bold text-zinc-100 tracking-wide">
+                $ {mysteryRollCost.toLocaleString()}{' '}
+                <span className="text-[10px] text-zinc-500 font-normal">/ ROLL</span>
+              </span>
+            </div>
+            <div className="h-px bg-white/5 border-t border-dashed border-white/10"></div>
+            <div className="flex items-center justify-between text-[10px]">
+              <span className="text-zinc-500 uppercase tracking-widest">// MULTIPLIER_SPREAD</span>
+              <div className="text-right">
+                <span className="text-zinc-200 font-bold">1.5x ~ 5.0x</span>
+                <div className="text-[9px] text-rose-400 font-semibold tracking-tight">
+                  (BLOOD MOON: 3.0x ~ 7.0x)
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <DebouncedButton
+            disabled={
+              !isMysteryUnlocked ||
+              remainingMysteryQuota <= 0 ||
+              bankAmount < mysteryRollCost
+            }
+            onAsyncClick={() => buyMysteryBox()}
+            className="w-full bg-amber-500/15 hover:bg-amber-500/25 active:bg-amber-500/30 border border-amber-500/40 text-amber-300 py-2.5 text-xs uppercase font-bold tracking-wider transition-colors flex items-center justify-center gap-2"
+          >
+            <span>
+              {!isMysteryUnlocked
+                ? '[ 🔒 CLEARANCE_LOCKED: REQ VIP_5+ ]'
+                : remainingMysteryQuota <= 0
+                ? '[ DAILY_QUOTA_EXHAUSTED ]'
+                : '[ DEPLOY_MYSTERY_SNIPER >> ]'}
+            </span>
+          </DebouncedButton>
+        </section>
+
+        {/* TOP FILTER BAR: ALL | DYNAMIC LEAGUES/CUPS | LAST 10 BETS */}
+        <section className="bg-black/40 border border-white/10 p-2 flex items-center gap-1.5 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveFilter('ALL')}
+            className={`px-2.5 py-1.5 text-[10px] uppercase tracking-wider shrink-0 border transition-colors ${
+              activeFilter === 'ALL'
+                ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 font-bold'
+                : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            [ ALL ({matches.length}) ]
+          </button>
+
+          {availableLeagues.map((lg) => (
+            <button
+              key={lg}
+              type="button"
+              onClick={() => setActiveFilter(lg)}
+              className={`px-2.5 py-1.5 text-[10px] uppercase tracking-wider shrink-0 border transition-colors ${
+                activeFilter === lg
+                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 font-bold'
+                  : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              [ {lg} ]
+            </button>
+          ))}
+
+          <button
+            type="button"
+            onClick={() => setActiveFilter('LAST_10_BETS')}
+            className={`px-2.5 py-1.5 text-[10px] uppercase tracking-wider shrink-0 border transition-colors ml-auto ${
+              activeFilter === 'LAST_10_BETS'
+                ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-bold'
+                : 'bg-white/5 border-white/15 text-amber-400/80 hover:text-amber-300'
+            }`}
+          >
+            [ 📋 LAST_10_BETS ({myBets.length}) ]
+          </button>
+        </section>
+
+        {/* CENTER CONTENT SWITCHER: LAST_10_BETS VIEW vs LIVE ORACLE MARKETS */}
+        {activeFilter === 'LAST_10_BETS' ? (
+          <section className="bg-black/40 backdrop-blur-md border border-white/10 p-3.5 space-y-3">
+            <div className="flex items-center justify-between border-b border-white/10 pb-2">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 bg-amber-400"></span>
+                <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-300 font-semibold">
+                  // LAST_10_COMBAT_RECORDS (SETTLED &amp; PENDING)
+                </span>
+              </div>
+              <span className="text-[9px] text-zinc-500">PAID / INCOME / NET</span>
+            </div>
+
+            {myBets.length === 0 ? (
+              <div className="p-6 text-center text-zinc-500 border border-dashed border-white/10">
+                // NO_BETTING_RECORDS_FOUND
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {myBets.map((bet) => {
+                  const isPending = bet.status === 'pending';
+                  const isWon = bet.status === 'won';
+                  const paidAmt = bet.paid ?? bet.amount;
+                  const incAmt = bet.income ?? bet.expected_payout;
+                  const netAmt = bet.net ?? incAmt - paidAmt;
+
+                  let borderAccent = 'border-l-amber-400 border-white/10 bg-zinc-950/80';
+                  if (isWon) borderAccent = 'border-l-emerald-500 border-emerald-500/30 bg-emerald-950/15';
+                  if (bet.status === 'lost') borderAccent = 'border-l-rose-500 border-rose-500/30 bg-rose-950/15';
+
+                  return (
+                    <div
+                      key={bet.id}
+                      className={`border border-l-2 ${borderAccent} p-3 space-y-2`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 truncate">
+                          {bet.is_mystery_box && (
+                            <span className="text-amber-400 font-bold text-[10px]">[🎁 BOX]</span>
+                          )}
+                          <span className="text-[10px] text-zinc-400">[{bet.league || 'MATCH'}]</span>
+                          <span className="text-[11px] font-bold text-zinc-100 truncate">
+                            {bet.event_title || `Event #${bet.event_id}`}
+                          </span>
+                        </div>
+                        <span
+                          className={`px-1.5 py-0.5 text-[9px] font-bold uppercase border ${
+                            isPending
+                              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                              : isWon
+                              ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                              : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+                          }`}
+                        >
+                          {isPending ? '⏳ PENDING' : isWon ? '✔ WON' : '✖ LOST'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[10px] text-zinc-400 border-t border-white/5 pt-1.5">
+                        <span>
+                          PICK:{' '}
+                          <strong className="text-white">
+                            {bet.choice === 'A' ? 'HOME (A)' : bet.choice === 'B' ? 'DRAW (B)' : 'AWAY (C)'}
+                          </strong>{' '}
+                          @ <strong className="text-amber-300">{bet.locked_odds}x</strong>
+                        </span>
+                        <span>PAID: -${paidAmt.toLocaleString()}</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 bg-black/50 p-2 border border-white/5 text-[10px]">
+                        <div>
+                          <span className="text-zinc-500 block text-[9px]">
+                            {isPending ? '// EST_INCOME' : '// ACTUAL_INCOME'}
+                          </span>
+                          <span className="font-bold text-zinc-100">
+                            + $ {incAmt.toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-zinc-500 block text-[9px]">
+                            {isPending ? '// EST_NET_PROFIT' : '// FINAL_NET'}
+                          </span>
+                          <span
+                            className={`font-bold ${
+                              netAmt > 0
+                                ? 'text-emerald-400'
+                                : netAmt < 0
+                                ? 'text-rose-400'
+                                : 'text-zinc-300'
+                            }`}
+                          >
+                            {netAmt >= 0 ? '+ $ ' : '- $ '}
+                            {Math.abs(netAmt).toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : (
+          /* SECTION 2: LIVE ORACLE MARKETS (Formula A2 Odds) */
+          <section className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-1.5 bg-emerald-500"></span>
+                <h2 className="text-[10px] uppercase tracking-[0.2em] text-zinc-500 font-semibold">
+                  // ACTIVE_ORACLE_MARKETS (A2_CURVE_90MIN)
+                </h2>
+              </div>
+              <span className="text-[9px] text-zinc-500 tracking-widest">
+                {filteredMatches.length} OPEN
+              </span>
+            </div>
+
+            {filteredMatches.length === 0 ? (
+              <div className="p-6 text-center text-zinc-500 border border-dashed border-white/10">
+                // NO_ACTIVE_MARKETS_IN_THIS_CATEGORY
+              </div>
+            ) : (
+              filteredMatches.map((match: MatchEvent) => {
+                const isBoosted = Boolean(match.is_p08_boosted);
+                const isThisMatchSelected = selectedMatchId === match.event_id;
+                const lockedSide = lockedChoiceByEvent[String(match.event_id)];
+
+                const handleSelectOption = (choice: 'A' | 'B' | 'C') => {
+                  if (lockedSide && lockedSide !== choice) return;
+                  if (isThisMatchSelected && selectedChoice === choice) {
+                    setSelectedMatchId(null);
+                    setSelectedChoice(null);
+                  } else {
+                    setSelectedMatchId(match.event_id);
+                    setSelectedChoice(choice);
+                    setIsAllIn(false);
+                    if (!betAmountStr) setBetAmountStr('10000');
+                  }
+                };
+
+                return (
+                  <div
+                    key={match.event_id}
+                    className={`backdrop-blur-md border p-3.5 space-y-3 relative transition-colors ${
+                      isBoosted
+                        ? 'bg-black/60 border-amber-500/40 border-l-2 border-l-amber-400'
+                        : 'bg-black/40 border-white/10 border-l-2 border-l-white/20'
+                    }`}
+                  >
+                    {/* Card Header */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 truncate">
+                        <span className="text-[9px] px-1.5 py-0.5 bg-white/5 border border-white/10 text-emerald-400">
+                          {match.league || 'MATCH'}
+                        </span>
+                        <span className="text-[11px] font-bold text-zinc-100 tracking-wider truncate">
+                          {match.clean_title || match.title}
+                        </span>
+                      </div>
+                      {isBoosted ? (
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9px] font-semibold shrink-0">
+                          <span>⚡</span> P08: 1.5x
+                        </div>
+                      ) : lockedSide ? (
+                        <span className="text-[9px] text-emerald-400 shrink-0">
+                          [LOCKED: {lockedSide}]
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {/* 3-Way Odds Grid */}
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { code: 'A', label: 'HOME (A)', odds: match.odds_a },
+                          { code: 'B', label: 'DRAW (B)', odds: match.odds_b },
+                          { code: 'C', label: 'AWAY (C)', odds: match.odds_c },
+                        ] as const
+                      ).map((opt) => {
+                        const isPicked =
+                          isThisMatchSelected && selectedChoice === opt.code;
+                        const isBlockedByAntiArb =
+                          Boolean(lockedSide) && lockedSide !== opt.code;
+
+                        return (
+                          <button
+                            key={opt.code}
+                            type="button"
+                            disabled={isBlockedByAntiArb}
+                            onClick={() => handleSelectOption(opt.code)}
+                            className={`p-2 text-center transition-colors relative border ${
+                              isBlockedByAntiArb
+                                ? 'bg-zinc-950/50 border-white/5 opacity-35 cursor-not-allowed'
+                                : isPicked
+                                ? 'bg-emerald-500/20 border-emerald-500 shadow-[inset_0_0_12px_rgba(16,185,129,0.15)]'
+                                : 'bg-white/5 hover:bg-white/10 border-white/15'
+                            }`}
+                          >
+                            {isPicked && (
+                              <div className="absolute -top-1 -right-1 w-2 h-2 bg-emerald-400"></div>
+                            )}
+                            <div
+                              className={`text-[9px] uppercase tracking-wider ${
+                                isPicked ? 'text-emerald-300 font-bold' : 'text-zinc-400'
+                              }`}
+                            >
+                              {opt.label}
+                            </div>
+                            <div
+                              className={`text-sm font-bold mt-0.5 ${
+                                isPicked
+                                  ? 'text-emerald-400'
+                                  : isBoosted
+                                  ? 'text-amber-400'
+                                  : 'text-zinc-100'
+                              }`}
+                            >
+                              {opt.odds.toFixed(2)}x
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Expanded Bet Slip Drawer */}
+                    {isThisMatchSelected && selectedChoice && betPreview && (
+                      <div className="bg-zinc-950/90 border border-white/15 p-3 space-y-2.5 mt-2">
+                        <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                          <span>
+                            // STAKE_ALLOCATION [{selectedChoice}] @{' '}
+                            <strong className="text-emerald-400">
+                              {betPreview.effectiveOdds.toFixed(2)}x
+                            </strong>
+                          </span>
+                          <span className="text-zinc-300">
+                            BAL: $ {bankAmount.toLocaleString()}
+                          </span>
+                        </div>
+
+                        {/* Input & All-in Row */}
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 bg-zinc-900 border border-white/20 px-3 py-2 flex items-center justify-between">
+                            <span className="text-zinc-500 text-xs">$</span>
+                            <input
+                              type="number"
+                              value={betAmountStr}
+                              onChange={(e) => {
+                                setIsAllIn(false);
+                                setBetAmountStr(e.target.value);
+                              }}
+                              placeholder="Enter stake..."
+                              className="w-full bg-transparent text-right text-xs text-zinc-100 font-bold focus:outline-none"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsAllIn(true);
+                              setBetAmountStr(String(bankAmount));
+                            }}
+                            className={`px-3 py-2 text-[10px] uppercase font-semibold shrink-0 border transition-colors ${
+                              isAllIn
+                                ? 'bg-rose-500/25 border-rose-500 text-rose-300 font-bold'
+                                : 'bg-white/5 hover:bg-white/10 border-white/20 text-zinc-200'
+                            }`}
+                          >
+                            [ 🔥 ALL-IN ]
+                          </button>
+                        </div>
+
+                        {/* Expected Income & Expected Net Dual Preview */}
+                        <div className="grid grid-cols-2 gap-2 bg-black/60 p-2 border border-white/10 text-[10px]">
+                          <div>
+                            <span className="text-zinc-500 block text-[9px]">
+                              // EXPECTED_INCOME (PAYOUT)
+                            </span>
+                            <span className="text-zinc-100 font-bold">
+                              $ {betPreview.estIncome.toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="text-right">
+                            <span className="text-zinc-500 block text-[9px]">
+                              // EXPECTED_NET (PROFIT)
+                            </span>
+                            <span className="text-emerald-400 font-bold">
+                              + $ {Math.max(0, betPreview.estNet).toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+
+                        <DebouncedButton
+                          disabled={
+                            betPreview.amount <= 0 || betPreview.amount > bankAmount
+                          }
+                          onAsyncClick={async () => {
+                            await placeBet(
+                              match.event_id,
+                              selectedChoice,
+                              betPreview.amount,
+                              isAllIn
+                            );
+                            setSelectedMatchId(null);
+                            setSelectedChoice(null);
+                          }}
+                          className="w-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/80 text-emerald-300 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2"
+                        >
+                          <span>LOCK_POSITION</span>
+                          <span className="text-emerald-400">
+                            [ NET: +$ {Math.max(0, betPreview.estNet).toLocaleString()} ]
+                          </span>
+                        </DebouncedButton>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </section>
+        )}
+      </main>
+
+      {/* SECTION 4: FLOATING TACTICAL UTILITY BELT (Sticky right above the bottom 4-tab dock) */}
+      <aside className="fixed bottom-12 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-30 bg-zinc-950/95 backdrop-blur-md border-t border-white/15 px-3 py-2 space-y-1.5 shadow-[0_-4px_16px_rgba(0,0,0,0.8)] font-mono">
+        <div className="flex items-center justify-between text-[9px] tracking-wider">
+          <span className="text-zinc-400 uppercase tracking-widest">
+            // TACTICAL_BELT ({totalUsedSlots}/5) - TAP TO DEPLOY P08 / P10
+          </span>
+          <span className="text-emerald-400 font-semibold">[HOTKEY_ACT]</span>
+        </div>
+
+        <div className="grid grid-cols-5 gap-1.5">
+          {slots.map((slot, index) => {
+            if (slot.type === 'PROP') {
+              const item = slot.data;
+              const isGreater = item.tier === 'greater';
+              const isSelected = selectedProp?.item_uid === item.item_uid;
+              const isP10Active =
+                item.prop_code === 'P10' && (item.spied_targets?.length ?? 0) > 0;
+
+              return (
+                <button
+                  key={item.item_uid}
+                  type="button"
+                  onClick={() =>
+                    setSelectedProp(isSelected ? null : item)
+                  }
+                  className={`border-l-2 ${
+                    isGreater ? 'border-l-amber-500' : 'border-l-cyan-500'
+                  } ${
+                    isSelected
+                      ? 'bg-white/20 border-white'
+                      : isP10Active
+                      ? 'bg-cyan-950/40 border-cyan-500/40'
+                      : 'bg-white/5 border-white/10'
+                  } border px-2 py-1.5 flex justify-between items-center text-[10px] transition-colors`}
+                >
+                  <span
+                    className={`font-bold ${
+                      isGreater ? 'text-amber-400' : 'text-cyan-400'
+                    }`}
+                  >
+                    {item.prop_code}
+                  </span>
+                  <span className="text-[9px] text-zinc-300 font-semibold">
+                    {item.prop_code === 'P10' ? '👁️' : isGreater ? 'GRT' : 'WKR'}
+                  </span>
+                </button>
+              );
+            }
+
+            if (slot.type === 'EFFECT') {
+              const eff = slot.data;
+              const codeLabel =
+                eff.effect_type === 'P04_CAPSULE'
+                  ? 'P04'
+                  : eff.effect_type === 'P05_HEIST'
+                  ? 'P05'
+                  : 'P01';
+              const targetIso =
+                eff.effect_type === 'P01_LEECH' ? eff.expires_at : eff.matures_at;
+
+              return (
+                <div
+                  key={`eff-${eff.effect_id}`}
+                  className="border-l-2 border-l-rose-500 bg-rose-500/10 border border-rose-500/30 px-2 py-1.5 flex justify-between items-center text-[10px]"
+                >
+                  <span className="font-bold text-rose-400">{codeLabel}</span>
+                  <span className="text-[9px] text-rose-300">
+                    {formatShortCountdown(targetIso)}
+                  </span>
+                </div>
+              );
+            }
+
+            if (slot.type === 'SHIELD') {
+              return (
+                <div
+                  key="shield-p09"
+                  className="border-l-2 border-l-emerald-500 bg-emerald-500/10 border border-emerald-500/30 px-2 py-1.5 flex justify-between items-center text-[10px]"
+                >
+                  <span className="font-bold text-emerald-400">P09</span>
+                  <span className="text-[9px] text-emerald-300">
+                    {formatShortCountdown(slot.until)}
+                  </span>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={`empty-${index}`}
+                className="border border-dashed border-white/10 bg-transparent px-2 py-1.5 flex items-center justify-center text-[9px] text-zinc-700 select-none"
+              >
+                NULL
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Popup Drawer inside Floating Belt when a Prop is clicked */}
+        {selectedProp && (
+          <div className="pt-2 border-t border-white/15 space-y-2 text-[11px]">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-zinc-100">
+                [{selectedProp.prop_code}] {selectedProp.display_name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedProp(null)}
+                className="text-[10px] text-zinc-400 hover:text-white"
+              >
+                [CLOSE X]
+              </button>
+            </div>
+
+            {selectedProp.prop_code === 'P10' &&
+              (selectedProp.spied_targets?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedProp.spied_targets!.map((tName) => (
+                    <DebouncedButton
+                      key={tName}
+                      onAsyncClick={async () => {
+                        await useProp({
+                          item_uid: selectedProp.item_uid,
+                          target_username: tName,
+                        });
+                      }}
+                      className="px-2 py-1 bg-cyan-500/20 border border-cyan-400 text-cyan-200 text-[10px] font-bold"
+                    >
+                      [👁️ WATCH: {tName}]
+                    </DebouncedButton>
+                  ))}
+                </div>
+              )}
+
+            {(selectedProp.prop_code === 'P01' ||
+              (selectedProp.prop_code === 'P10' &&
+                (selectedProp.spied_targets?.length ?? 0) <
+                  (selectedProp.tier === 'greater' ? 2 : 1))) && (
+              <select
+                value={targetUsername}
+                onChange={(e) => setTargetUsername(e.target.value)}
+                className="w-full bg-zinc-900 border border-white/20 text-xs text-zinc-100 p-1.5"
+              >
+                <option value="">-- CHOOSE TARGET AGENT --</option>
+                {targetablePlayers
+                  .filter((p) => p.username !== user?.username)
+                  .map((p) => (
+                    <option key={p.username} value={p.username}>
+                      {p.username} (VIP {p.vip})
+                    </option>
+                  ))}
+              </select>
+            )}
+
+            {(selectedProp.prop_code === 'P04' || selectedProp.prop_code === 'P05') && (
+              <div className="grid grid-cols-3 gap-1">
+                {(selectedProp.prop_code === 'P04' && selectedProp.tier === 'greater'
+                  ? [0, 12, 24]
+                  : [0, 24, 48]
+                ).map((hr) => (
+                  <button
+                    key={hr}
+                    type="button"
+                    onClick={() => setDelayHours(hr)}
+                    className={`py-1 text-[10px] border ${
+                      delayHours === hr
+                        ? 'bg-white/15 border-white text-white font-bold'
+                        : 'bg-white/5 border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    {hr === 0 ? 'NOW' : `+${hr}H`}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {selectedProp.prop_code === 'P08' && selectedProp.tier === 'greater' && (
+              <select
+                value={targetEventId}
+                onChange={(e) => setTargetEventId(e.target.value)}
+                className="w-full bg-zinc-900 border border-white/20 text-xs text-zinc-100 p-1.5"
+              >
+                <option value="">-- CHOOSE MATCH FOR 1.5X BOOST --</option>
+                {matches
+                  .filter((m) => !m.is_p08_boosted)
+                  .map((m) => (
+                    <option key={m.event_id} value={String(m.event_id)}>
+                      [{m.league}] {m.clean_title || m.title}
+                    </option>
+                  ))}
+              </select>
+            )}
+
+            {!(
+              selectedProp.prop_code === 'P10' &&
+              (selectedProp.spied_targets?.length ?? 0) >=
+                (selectedProp.tier === 'greater' ? 2 : 1)
+            ) && (
+              <DebouncedButton
+                onAsyncClick={async () => {
+                  await useProp({
+                    item_uid: selectedProp.item_uid,
+                    target_username: targetUsername || undefined,
+                    delay_hours: delayHours,
+                    event_id: targetEventId || undefined,
+                  });
+                  if (selectedProp.prop_code !== 'P10') setSelectedProp(null);
+                }}
+                className="w-full py-1.5 bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[10px] uppercase font-bold"
+              >
+                EXECUTE_ASSET &gt;&gt;
+              </DebouncedButton>
+            )}
+          </div>
+        )}
+
+        {/* P10 Spy Intercept Overlay */}
+        {spyResultModal && (
+          <div className="pt-2 border-t border-cyan-500/40 space-y-1.5 text-[10px]">
+            <div className="flex items-center justify-between text-cyan-400 font-bold">
+              <span>// LIVE_SPY: {spyResultModal.target_username}</span>
+              <button type="button" onClick={closeSpyModal} className="text-zinc-400">
+                [X]
+              </button>
+            </div>
+            {spyResultModal.target_active_bets.length === 0 ? (
+              <div className="text-zinc-500">NO ACTIVE PENDING BETS.</div>
+            ) : (
+              spyResultModal.target_active_bets.map((b: any) => (
+                <div key={b.bet_id} className="flex justify-between bg-black/60 p-1.5 border border-white/10">
+                  <span>EVENT #{b.event_id} | PICK: {b.choice}</span>
+                  <span className="text-emerald-400">${Number(b.amount).toLocaleString()} @ {b.locked_odds}x</span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </aside>
+    </>
+  );
+};
