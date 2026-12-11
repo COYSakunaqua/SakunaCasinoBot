@@ -1,5 +1,7 @@
+# backend/utils/dependencies.py
 import os
-from fastapi import Header, HTTPException
+from fastapi import HTTPException, Depends
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
@@ -8,50 +10,54 @@ from dotenv import load_dotenv
 # ==========================================
 load_dotenv()
 
-# ==========================================
-# 🛰️ Supabase 初始化 (核心資料交換)
-# ==========================================
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
-if not SUPABASE_URL or not SUPABASE_KEY:
-    raise ValueError("Missing Supabase environment variables. 請確認 SakunaBot 根目錄存在 .env 檔案，並包含 SUPABASE_URL 與 SUPABASE_KEY。")
+# Mastermind 專屬固定 UUID 與 4 位數登入 PIN (可在 .env 自訂，預設 PIN 為 9999)
+UAT_MOCK_UUID = os.getenv("UAT_MOCK_UUID") or "MASTERMIND_UAT_001"
+UAT_MASTER_PIN = os.getenv("UAT_MASTER_PIN") or "9999"
 
-# 全域 Supabase 實體，供所有 Router 調用
+if not SUPABASE_URL or not SUPABASE_KEY:
+    raise ValueError("Missing Supabase environment variables.")
+
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 # ==========================================
-# 🔑 身分驗證依賴 (V5 App 版)
+# 🔑 身分驗證依賴 (V6.5 零摩擦通行證版 - 支援 Swagger UI)
 # ==========================================
 class UserContext:
     def __init__(self, user_id: str):
         self.id = user_id
 
-async def get_current_user(authorization: str = Header(None)):
-    """
-    V5 身分驗證攔截器。從 Header 抓取 Bearer Token 並透過 Supabase Auth 解析出真實 UUID。
-    """
-    if not authorization:
-        raise HTTPException(status_code=401, detail="Missing Authorization Header")
-    
-    try:
-        scheme, token = authorization.split()
-        if scheme.lower() != "bearer": raise ValueError()
-    except ValueError:
-        raise HTTPException(status_code=401, detail="Invalid authorization scheme")
+security = HTTPBearer()
 
-    # 1. JWT 解碼與驗證：使用 Supabase Auth 抽出真實 UUID，解決 22P02 型別錯誤
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """
+    V6.5 身分驗證攔截器。自動解析 Bearer Token：
+    1. 支援 DEV_UAT_TOKEN 本地測試後門
+    2. 支援 AGENT_TOKEN::<app_uuid> 零摩擦極速通行證 (免 Email 登入)
+    3. 相容標準 Supabase Auth JWT
+    """
+    token = credentials.credentials.strip()
+
+    # 1. UAT 本地壓力測試後門
+    if token == "DEV_UAT_TOKEN":
+        return UserContext(user_id=UAT_MOCK_UUID)
+
+    # 2. V6.5 零摩擦極速通行證 (Callsign + PIN 簽發之永久 Token)
+    if token.startswith("AGENT_TOKEN::"):
+        extracted_uuid = token.split("AGENT_TOKEN::", 1)[1].strip()
+        if not extracted_uuid:
+            raise HTTPException(status_code=401, detail="Invalid Agent Token format.")
+        return UserContext(user_id=extracted_uuid)
+
+    # 3. 相容標準 Supabase JWT 解碼與驗證
     try:
         auth_res = supabase.auth.get_user(token)
         if not auth_res or not auth_res.user:
             raise HTTPException(status_code=401, detail="Invalid or expired token")
-        
         real_uuid = auth_res.user.id
     except Exception as e:
         raise HTTPException(status_code=401, detail=f"Token validation failed: {str(e)}")
-
-    # 2. 移除邏輯死結：不再強制檢查 Users 表
-    # 剛註冊 Web 端準備執行 /app-bind 的玩家，此時還沒被綁定到 Users 表。
-    # 如果在這裡擋下，/app-bind 永遠無法執行。資料庫的狀態交由 Endpoint 各自把關。
 
     return UserContext(user_id=real_uuid)

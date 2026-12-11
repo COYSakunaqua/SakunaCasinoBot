@@ -1,17 +1,34 @@
-# CasinOYS 系統架構與技術白皮書 (System) v6.0
+# CasinOYS 系統架構與技術白皮書 (System) v6.5
 
-## 1. 雙軌並行架構與工具鏈 (Dual-Track & Toolchain)
-系統目前處於「Discord Bot 維護」與「App 轉型開發」並行期。
-* 核心大腦：Gemini (架構師、規則與數學模型守門員)。
-* 實作引擎：Cursor IDE (UI 生成、本地環境除錯、跨文件重構)。
-* Discord Bot (`main.py` & `cogs/`)：依賴 `discord.py`。
-* App 後端 (`backend/routers/`)：FastAPI RESTful (Render/Vercel)。
-* App 前端 (`src/`)：Next.js 14 + Zustand 全域狀態 + Framer Motion 動畫 + Tailwind CSS。
+## 1. 系統架構與模組化 (FastAPI Headless Architecture)
+系統已轉型為「無頭金融引擎 (Headless Financial Engine)」，業務邏輯與介面徹底解耦。
+* 後端核心 (`backend/routers/`)：FastAPI RESTful 架構。
+  - `auth.py`: 處理 Glory Points 階梯式轉移與 Burn-on-Use 驗證碼銷毀。
+  - `economy.py`: 處理升級、日常簽到 (含 RNG 老虎機、連勝判定與階梯息)、單點天賦微服務 (嚴格執行 5% 物理底線)。
+  - `betting.py`: 處理盤口下注防套利驗證、盲盒物理限購與核動力倍率。
+  - `internal.py`: 處理 07:00 排程雙預言機結算、血月點火閾值判定、平滑富人稅收取。
+* 金融樞紐 (`backend/utils/ledger.py`)：中央銀行與國稅局模組。統管所有 `Transactions` 帳本寫入。
 
-## 2. 混合身分認證與大廳分流 (Hybrid Auth & SPA Routing)
-* V5 前端採用 Supabase Email Auth 作為 Web 原生登入入口。
-* 路由分流：摒棄 Next.js 原生 Router 換頁，在 `page.tsx` 中透過 Zustand 的 `currentView` 狀態進行 SPA (單頁面) 視圖抽換，達成體感 0 延遲的流暢度。
-* Optimistic UI (樂觀更新)：所有 API 操作（如下注、提現）必須先在 Zustand 修改本地數值，再進行 Async 背景同步。
+## 2. 前端四大神獸與大腦中樞 (Zustand State Machine)
+前端採用 Next.js 14 (App Router) 搭配 Zustand 構建。
+* 核心大腦 (`useStore.ts`)：
+  - 掌管 `user`, `matches`, `system` 等全域資料。
+  - 內建 `Axios` 網路秘書，攔截並自動夾帶 `Bearer Token`。
+  - 實作 Optimistic UI (樂觀更新)：API 回傳前優先更新本地餘額，創造極致流暢感。
+* 四大神獸視圖 (Views)：由 `MainContainer` 根據 `currentView` 動態渲染。
+  1. `AuthBridge`: 創世大門。負責 4 位數金鑰驗證與展示創世空投面板。
+  2. `Dashboard`: 財富戰情室。展示餘額、VIP、連勝，並具備「未授權狀態攔截」與「血月雷達警報」功能。
+  3. `DailyClaim`: 經濟中心。負責每日領錢摘要，以及天賦點數「進攻/退守」單點操作面板。
+  4. `BettingLobby`: 地下賭場。負責載入未開打賽事、呈現 A/B/C 賠率卡片、防呆輸入與盲盒抽獎面板。
 
-## 3. 資料庫綱要 (Supabase Schema)
-(維持原樣，保留 user_id, app_uuid, bank 等核心定義)
+## 3. 資料庫綱要擴充 (Supabase Schema V6)
+* 表格 "Users":
+  - `app_uuid` (UUID): 網頁端主鍵 (包含特殊的系統實體 `TREASURY`)。
+  - `bank` (INTEGER): M0 存款。
+  - `rng_talents` (JSONB): 儲存玩家個人機率變異。預設 `{"normal": 50, "lucky": 25, "unlucky": 15, "jackpot": 1, "redraw": 9}`。(註：除 jackpot 外，任何屬性皆有 5% 的物理下限防護)。
+  - `talent_points`, `daily_mystery_count`, `current_streak` 等狀態。
+* 表格 "System_State" (全域狀態機 - Singleton):
+  - `id` (INT): 鎖死為 1。
+  - `fever_count` (INTEGER): 狂熱點火次數。
+  - `blood_moon_expires_at` (TIMESTAMPTZ): 狂熱狀態結束時間戳。
+* 表格 "Transactions" (不可篡改帳本): 金融級餘額快照。

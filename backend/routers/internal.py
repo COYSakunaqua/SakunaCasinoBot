@@ -1,57 +1,936 @@
-from fastapi import APIRouter, Header, HTTPException, Depends
-from backend.utils.dependencies import supabase
+# backend/routers/internal.py
+import asyncio
 import os
+import random
+import re
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Optional, Union, Dict, Any
 
-router = APIRouter(prefix="/internal", tags=["Internal"])
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
+from pydantic import BaseModel
 
-@router.post("/force_run")
-async def force_run(x_cron_secret: str = Header(None)):
-    """強制執行每日結算與賠率更新邏輯。"""
-    print("DEBUG: Force run triggered.")
-    expected_secret = os.getenv("CRON_SECRET_KEY")
-    if not expected_secret:
-        raise HTTPException(status_code=500, detail="Server config error: CRON_SECRET_KEY missing")
-    if x_cron_secret != expected_secret:
-        raise HTTPException(status_code=401, detail="Unauthorized: Invalid cron secret")
+from backend.utils.dependencies import get_current_user, supabase, UAT_MOCK_UUID
+from backend.utils.ledger import (
+    TREASURY_UUID,
+    calculate_tax_rate,
+    is_blood_moon_active,
+    record_transaction,
+)
+from backend.routers.props import (
+    DEFAULT_ACTIVE_BUFFS,
+    DEFAULT_PROP_PROBS,
+    MAX_INVENTORY_SIZE,
+    PROP_DEFINITIONS,
+    cleanup_expired_p10_items,
+    get_user_occupied_slots_count,
+    get_weekly_reset_anchor_utc,
+    process_matured_vaults,
+    roll_one_prop,
+)
+
+# V6 規範：路由內部絕對不帶 /api 前綴
+router = APIRouter(prefix="/internal", tags=["Internal Tasks & Oracles"])
+
+HKT = timezone(timedelta(hours=8))
+CRON_SECRET = os.getenv("CRON_SECRET", "CasinoYS-Secure-Cron-2026")
+
+ODDS_API_KEY = os.getenv("ODDS_API_KEY", "")
+API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "")
+
+SPORT_TO_LEAGUE_TAG = {
+    "soccer_epl": "EPL",
+    "soccer_uefa_champs_league": "UCL",
+    "soccer_uefa_europa_league": "UEL",
+    "soccer_fa_cup": "FA_CUP",
+    "soccer_efl_cup": "EFL_CUP",
+    "soccer_spain_la_liga": "LA_LIGA",
+    "soccer_germany_bundesliga": "BUNDESLIGA",
+    "soccer_italy_serie_a": "SERIE_A",
+}
+
+TARGET_SPORTS = list(SPORT_TO_LEAGUE_TAG.keys())
+
+DEFAULT_TALENTS = {
+    "normal": 50.0,
+    "lucky": 25.0,
+    "unlucky": 15.0,
+    "jackpot": 1.0,
+    "redraw": 9.0,
+}
+
+BETTING_ONLY_INCOME_TYPES = {"bet_win"}
+BETTING_ONLY_OUTCOME_TYPES = {"bet_place", "mystery_box", "revert_win"}
+
+class RevertRequest(BaseModel):
+    event_id: Union[int, str]
+
+class AdminActionRequest(BaseModel):
+    action: str
+    payload: Optional[Dict[str, Any]] = None
+
+def _normalize_team_name(name: str) -> str:
+    cleaned = name.lower().strip()
+    for token in [" fc", " cf", " sc", " afc", " united", " city", " hotspur", ".", "-"]:
+        cleaned = cleaned.replace(token, "")
+    return cleaned.strip()
+
+def _teams_match(title: str, home_name: str, away_name: str) -> bool:
+    if not title or " vs " not in title:
+        return False
+    clean_title = re.sub(r"^\[[A-Z0-9_]+\]\s*", "", title.strip())
+    if " vs " not in clean_title:
+        return False
+    ev_home, ev_away = clean_title.split(" vs ", 1)
+    nh1, na1 = _normalize_team_name(ev_home), _normalize_team_name(ev_away)
+    nh2, na2 = _normalize_team_name(home_name), _normalize_team_name(away_name)
+    return ((nh1 in nh2) or (nh2 in nh1)) and ((na1 in na2) or (na2 in na1))
+
+def _is_user_tax_free(active_buffs: dict, now_utc: datetime) -> bool:
+    if not active_buffs:
+        return False
+    until_str = active_buffs.get("tax_free_until")
+    if not until_str:
+        return False
+    try:
+        until_dt = datetime.fromisoformat(until_str.replace("Z", "+00:00"))
+        return now_utc < until_dt
+    except Exception:
+        return False
+
+async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
+    """對單一賽事依據指定勝方 ('A'/'B'/'C') 執行完整結算（含 P01 吸血、富人稅、P09 免稅盾、血月退水）"""
+    now_utc = datetime.now(timezone.utc)
+    is_fever_time = is_blood_moon_active()
+
+    leeches_resp = (
+        supabase.table("Active_Effects")
+        .select("*")
+        .eq("effect_type", "P01_LEECH")
+        .eq("status", 0)
+        .gt("expires_at", now_utc.isoformat())
+        .execute()
+    )
+    active_leeches = getattr(leeches_resp, "data", []) if leeches_resp else []
+
+    supabase.table("Events").update({
+        "status": 2,
+        "winning_choice": win_choice,
+    }).eq("event_id", event_id).execute()
+
+    bets_resp = (
+        supabase.table("Bets")
+        .select("*")
+        .eq("event_id", event_id)
+        .eq("status", 0)
+        .execute()
+    )
+    bets_data = getattr(bets_resp, "data", []) if bets_resp else []
+
+    treasury_tax_collected = 0
+    for index, bet in enumerate(bets_data):
+        if index % 10 == 0:
+            await asyncio.sleep(0.05)
+
+        bet_id = bet["bet_id"]
+        app_uuid = bet["app_uuid"]
+        bet_amount = int(bet["amount"])
+        locked_odds = float(bet.get("locked_odds") or 1.0)
+        is_win = (bet["choice"] == win_choice)
+
+        user_resp = (
+            supabase.table("Users")
+            .select("daily_lvl, active_buffs")
+            .eq("app_uuid", app_uuid)
+            .maybe_single()
+            .execute()
+        )
+        user_data = getattr(user_resp, "data", None) if user_resp else None
+        if not user_data:
+            continue
+
+        vip_lvl = int(user_data.get("daily_lvl") or 1)
+        active_buffs = user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS
+
+        if is_win:
+            gross_payout = int(bet_amount * locked_odds)
+            victim_leeches = [l for l in active_leeches if l.get("target_uuid") == app_uuid]
+            total_leeched_from_victim = 0
+
+            for leech in victim_leeches:
+                leech_owner = leech["owner_uuid"]
+                leech_rate = float(leech.get("rate") or 0.20)
+                leech_share = int(gross_payout * leech_rate)
+                if leech_share > 0:
+                    total_leeched_from_victim += leech_share
+                    record_transaction(
+                        app_uuid=leech_owner,
+                        tx_type="parasite_leech_gain",
+                        amount=leech_share,
+                        target_uuid=app_uuid,
+                        event_id=str(event_id),
+                    )
+
+            remaining_payout = max(0, gross_payout - total_leeched_from_victim)
+            tax_amount = 0
+            is_tax_shielded = _is_user_tax_free(active_buffs, now_utc)
+            if (not is_fever_time) and (not is_tax_shielded) and remaining_payout > 0:
+                tax_rate = calculate_tax_rate(vip_lvl)
+                tax_amount = int(remaining_payout * tax_rate)
+                treasury_tax_collected += tax_amount
+
+            final_payout = remaining_payout - tax_amount
+            supabase.table("Bets").update({"status": 1}).eq("bet_id", bet_id).execute()
+            if final_payout > 0:
+                record_transaction(
+                    app_uuid=app_uuid,
+                    tx_type="bet_win",
+                    amount=final_payout,
+                    target_uuid="SYSTEM_PAYOUT",
+                    event_id=str(event_id),
+                )
+        else:
+            supabase.table("Bets").update({"status": -1}).eq("bet_id", bet_id).execute()
+            if is_fever_time:
+                rebate = int(bet_amount * 0.20)
+                if rebate > 0:
+                    record_transaction(
+                        app_uuid=app_uuid,
+                        tx_type="blood_moon_rebate",
+                        amount=rebate,
+                        target_uuid="SYSTEM_MINT",
+                        event_id=str(event_id),
+                    )
+
+    if treasury_tax_collected > 0:
+        record_transaction(
+            app_uuid=TREASURY_UUID,
+            tx_type="tax_collection",
+            amount=treasury_tax_collected,
+            target_uuid="SYSTEM_TAX",
+        )
+
+    return len(bets_data)
+
+async def discard_all_expired_p10_spy_glasses():
+    try:
+        u_resp = supabase.table("Users").select("app_uuid, inventory").not_.is_("app_uuid", "null").execute()
+        users = getattr(u_resp, "data", []) if u_resp else []
+        for idx, u in enumerate(users):
+            if idx % 10 == 0:
+                await asyncio.sleep(0.05)
+            uid = u.get("app_uuid")
+            inv = u.get("inventory") or []
+            if uid and inv:
+                cleanup_expired_p10_items(uid, inv)
+    except Exception as e:
+        print(f"⚠️ [P10 Daily Purge Error] 清理到期 P10 異常: {e}")
+
+async def process_weekly_championship_rewards(force_current_week: bool = False):
+    try:
+        this_monday_anchor_utc = get_weekly_reset_anchor_utc()
+        if force_current_week:
+            start_utc = this_monday_anchor_utc
+            end_utc = datetime.now(timezone.utc) + timedelta(minutes=1)
+            week_tag = f"WK_TEST_{int(time.time())}"
+        else:
+            start_utc = this_monday_anchor_utc - timedelta(days=7)
+            end_utc = this_monday_anchor_utc
+            week_tag = f"WK_{start_utc.strftime('%Y%m%d')}"
+
+            chk_resp = (
+                supabase.table("Transactions")
+                .select("tx_id")
+                .eq("tx_type", "weekly_podium_reward")
+                .eq("event_id", week_tag)
+                .limit(1)
+                .execute()
+            )
+            if chk_resp and getattr(chk_resp, "data", []):
+                return
+
+        tx_resp = (
+            supabase.table("Transactions")
+            .select("app_uuid, amount, tx_type, created_at")
+            .gte("created_at", start_utc.isoformat())
+            .lt("created_at", end_utc.isoformat())
+            .execute()
+        )
+        prev_week_tx = getattr(tx_resp, "data", []) if tx_resp else []
+        if not prev_week_tx:
+            return
+
+        betting_net_by_user = {}
+        for t in prev_week_tx:
+            uid = t.get("app_uuid")
+            ttype = t.get("tx_type")
+            amt = int(t.get("amount") or 0)
+            if not uid:
+                continue
+            if ttype in BETTING_ONLY_INCOME_TYPES and amt > 0:
+                betting_net_by_user[uid] = betting_net_by_user.get(uid, 0) + amt
+            elif ttype in BETTING_ONLY_OUTCOME_TYPES and amt < 0:
+                betting_net_by_user[uid] = betting_net_by_user.get(uid, 0) + amt
+
+        u_resp = (
+            supabase.table("Users")
+            .select("*")
+            .neq("user_id", TREASURY_UUID)
+            .not_.is_("app_uuid", "null")
+            .execute()
+        )
+        all_users = getattr(u_resp, "data", []) if u_resp else []
+
+        qualified = []
+        for u in all_users:
+            uid = u.get("app_uuid")
+            b_net = betting_net_by_user.get(uid, 0)
+            if b_net > 0:
+                uvip = max(1, int(u.get("daily_lvl") or 1))
+                w_score = b_net / (uvip ** 2)
+                qualified.append({
+                    "user": u,
+                    "app_uuid": uid,
+                    "vip": uvip,
+                    "betting_net": b_net,
+                    "weighted_score": w_score,
+                })
+
+        n_pos = len(qualified)
+        if n_pos == 0:
+            return
+
+        qualified.sort(
+            key=lambda x: (x["weighted_score"], x["betting_net"], int(x["user"].get("bank") or 0)),
+            reverse=True,
+        )
+
+        top_3 = qualified[:3]
+
+        for rank_idx, entry in enumerate(top_3):
+            place = rank_idx + 1
+            u_row = entry["user"]
+            uid = entry["app_uuid"]
+            uvip = entry["vip"]
+
+            inv = cleanup_expired_p10_items(uid, list(u_row.get("inventory") or []))
+            active_buffs = dict(u_row.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
+            raw_probs = u_row.get("prop_probabilities") or DEFAULT_PROP_PROBS
+            curr_tp = int(u_row.get("talent_points") or 0)
+            curr_pp = int(u_row.get("prop_points") or 0)
+            occupied_slots = get_user_occupied_slots_count(uid, inv, active_buffs)
+
+            if place == 1:
+                base_cash = 10000 * uvip * n_pos
+                record_transaction(
+                    app_uuid=uid,
+                    tx_type="weekly_podium_reward",
+                    amount=base_cash,
+                    target_uuid="SYSTEM_WEEKLY_CHAMP",
+                    event_id=week_tag,
+                )
+
+                tr_resp = supabase.table("Users").select("bank").eq("app_uuid", TREASURY_UUID).maybe_single().execute()
+                tr_data = getattr(tr_resp, "data", None) if tr_resp else None
+                tr_bank = int(tr_data.get("bank") or 0) if tr_data else 0
+                treasury_bonus = int(tr_bank * 0.10)
+                if treasury_bonus > 0:
+                    record_transaction(
+                        app_uuid=TREASURY_UUID,
+                        tx_type="weekly_champ_dividend_loss",
+                        amount=-treasury_bonus,
+                        target_uuid=uid,
+                        event_id=week_tag,
+                    )
+                    record_transaction(
+                        app_uuid=uid,
+                        tx_type="weekly_podium_reward",
+                        amount=treasury_bonus,
+                        target_uuid=TREASURY_UUID,
+                        event_id=week_tag,
+                    )
+
+                if occupied_slots >= MAX_INVENTORY_SIZE:
+                    curr_pp += 2
+                else:
+                    new_greater = roll_one_prop(raw_probs, force_tier="greater")
+                    inv.append(new_greater)
+
+                curr_tp += 2
+
+            elif place == 2:
+                base_cash = 5000 * uvip * n_pos
+                record_transaction(
+                    app_uuid=uid,
+                    tx_type="weekly_podium_reward",
+                    amount=base_cash,
+                    target_uuid="SYSTEM_WEEKLY_2ND",
+                    event_id=week_tag,
+                )
+
+                if occupied_slots >= MAX_INVENTORY_SIZE:
+                    curr_pp += 1
+                else:
+                    new_weaker = roll_one_prop(raw_probs, force_tier="weaker")
+                    inv.append(new_weaker)
+
+                curr_tp += 1
+
+            elif place == 3:
+                base_cash = 2500 * uvip * n_pos
+                record_transaction(
+                    app_uuid=uid,
+                    tx_type="weekly_podium_reward",
+                    amount=base_cash,
+                    target_uuid="SYSTEM_WEEKLY_3RD",
+                    event_id=week_tag,
+                )
+
+                if random.random() < 0.5:
+                    curr_pp += 1
+                else:
+                    curr_tp += 1
+
+            supabase.table("Users").update({
+                "inventory": inv,
+                "talent_points": curr_tp,
+                "prop_points": curr_pp,
+            }).eq("app_uuid", uid).execute()
+
+            await asyncio.sleep(0.05)
+
+        print(f"🏆 [Weekly Championship] 週期 {week_tag} 前三名獎勵派發完畢 (合格人數 N={n_pos})！")
+    except Exception as e:
+        print(f"⚠️ [Weekly Championship Error] 週冠結算派獎異常: {e}")
+
+async def fetch_and_open_matches() -> int:
+    if not ODDS_API_KEY:
+        print("ℹ️ [Oracle Opener] .env 尚未配置 ODDS_API_KEY，跳過自動抓盤。")
+        return 0
+
+    inserted_count = 0
+    now_ts = int(time.time())
+    horizon_ts = now_ts + (48 * 3600)
+
+    existing_resp = supabase.table("Events").select("title, creator_id").eq("status", 0).execute()
+    existing_rows = getattr(existing_resp, "data", []) if existing_resp else []
+    existing_keys = {r.get("creator_id") for r in existing_rows if r.get("creator_id")}
+    existing_titles = {r.get("title") for r in existing_rows if r.get("title")}
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        for sport in TARGET_SPORTS:
+            league_tag = SPORT_TO_LEAGUE_TAG.get(sport, "MATCH")
+            url = f"https://api.the-odds-api.com/v4/sports/{sport}/odds"
+            params = {
+                "apiKey": ODDS_API_KEY,
+                "regions": "eu,uk",
+                "markets": "h2h",
+                "oddsFormat": "decimal",
+                "dateFormat": "unix",
+            }
+            try:
+                resp = await client.get(url, params=params)
+                if resp.status_code != 200:
+                    continue
+                matches = resp.json()
+            except Exception as e:
+                print(f"⚠️ [Oracle Opener] 抓取 {sport} 失敗: {e}")
+                continue
+
+            for m in matches:
+                ext_id = m.get("id")
+                commence_time = int(m.get("commence_time") or 0)
+                home_team = m.get("home_team")
+                away_team = m.get("away_team")
+
+                if not home_team or not away_team or not commence_time:
+                    continue
+                if commence_time <= now_ts or commence_time > horizon_ts:
+                    continue
+
+                plain_title = f"{home_team} vs {away_team}"
+                tagged_title = f"[{league_tag}] {plain_title}"
+                if ext_id in existing_keys or tagged_title in existing_titles or plain_title in existing_titles:
+                    continue
+
+                bookmakers = m.get("bookmakers") or []
+                if not bookmakers:
+                    continue
+                markets = bookmakers[0].get("markets") or []
+                h2h_outcomes = next((mk.get("outcomes") for mk in markets if mk.get("key") == "h2h"), None)
+                if not h2h_outcomes:
+                    continue
+
+                odds_map = {o.get("name"): float(o.get("price") or 1.0) for o in h2h_outcomes}
+                odds_a = odds_map.get(home_team)
+                odds_b = odds_map.get("Draw")
+                odds_c = odds_map.get(away_team)
+
+                if not (odds_a and odds_b and odds_c):
+                    continue
+
+                supabase.table("Events").insert({
+                    "title": tagged_title,
+                    "odds_a": round(odds_a, 2),
+                    "odds_b": round(odds_b, 2),
+                    "odds_c": round(odds_c, 2),
+                    "status": 0,
+                    "creator_id": ext_id,
+                    "created_at": now_ts,
+                    "commence_time": commence_time,
+                }).execute()
+
+                existing_keys.add(ext_id)
+                existing_titles.add(tagged_title)
+                inserted_count += 1
+
+            await asyncio.sleep(0.1)
+
+    return inserted_count
+
+async def resolve_match_winner(event: dict, api_football_fixtures: list) -> Optional[str]:
+    title = event.get("title", "")
+    for fix in api_football_fixtures:
+        teams = fix.get("teams") or {}
+        home_name = (teams.get("home") or {}).get("name", "")
+        away_name = (teams.get("away") or {}).get("name", "")
+
+        if _teams_match(title, home_name, away_name):
+            fulltime = (fix.get("score") or {}).get("fulltime") or {}
+            ft_home = fulltime.get("home")
+            ft_away = fulltime.get("away")
+            if ft_home is not None and ft_away is not None:
+                if ft_home > ft_away:
+                    return "A"
+                elif ft_home == ft_away:
+                    return "B"
+                else:
+                    return "C"
+    return None
+
+async def fetch_api_football_finished_fixtures() -> list:
+    if not API_FOOTBALL_KEY:
+        return []
+
+    now_utc = datetime.now(timezone.utc)
+    dates_to_check = [
+        (now_utc - timedelta(days=1)).strftime("%Y-%m-%d"),
+        now_utc.strftime("%Y-%m-%d"),
+    ]
+    all_fixtures = []
+    headers = {"x-apisports-key": API_FOOTBALL_KEY}
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        for d_str in dates_to_check:
+            try:
+                resp = await client.get(
+                    "https://v3.football.api-sports.io/fixtures",
+                    headers=headers,
+                    params={"date": d_str},
+                )
+                if resp.status_code == 200:
+                    data = resp.json().get("response") or []
+                    finished = [
+                        f for f in data
+                        if ((f.get("fixture") or {}).get("status") or {}).get("short") in ("FT", "AET", "PEN")
+                    ]
+                    all_fixtures.extend(finished)
+            except Exception as e:
+                print(f"⚠️ [Oracle Settler] API-Football 查詢 {d_str} 失敗: {e}")
+
+    return all_fixtures
+
+async def run_settlement_engine():
+    try:
+        await process_matured_vaults()
+        await discard_all_expired_p10_spy_glasses()
+
+        now_utc = datetime.now(timezone.utc)
+        now_hkt = datetime.now(HKT)
+        now_ts = int(time.time())
+
+        pending_events_resp = supabase.table("Events").select("*").eq("status", 0).execute()
+        pending_events = getattr(pending_events_resp, "data", []) if pending_events_resp else []
+
+        settle_candidates = [
+            ev for ev in pending_events
+            if ev.get("commence_time") and (now_ts - int(ev["commence_time"])) >= 6300
+        ]
+
+        if settle_candidates:
+            finished_fixtures = await fetch_api_football_finished_fixtures()
+            for event in settle_candidates:
+                event_id = int(event["event_id"])
+                win_choice = await resolve_match_winner(event, finished_fixtures)
+                if not win_choice:
+                    continue
+                await settle_single_event_by_choice(event_id, win_choice)
+                await asyncio.sleep(0.1)
+
+        if now_hkt.weekday() == 0 and now_hkt.hour >= 7:
+            await process_weekly_championship_rewards()
+
+        await fetch_and_open_matches()
+
+        state_res = supabase.table("System_State").select("*").eq("id", 1).maybe_single().execute()
+        sys_state = getattr(state_res, "data", None) if state_res else None
+        fever_count = int(sys_state.get("fever_count") or 1) if sys_state else 1
+        force_horn = bool(sys_state.get("force_blood_moon_next_day")) if sys_state else False
+
+        next_day_0700 = (now_hkt + timedelta(days=1)).replace(hour=7, minute=0, second=0, microsecond=0)
+
+        if force_horn:
+            supabase.table("System_State").update({
+                "blood_moon_expires_at": next_day_0700.isoformat(),
+                "force_blood_moon_next_day": False,
+                "updated_at": now_utc.isoformat(),
+            }).eq("id", 1).execute()
+            print("🎺 [Blood Moon Horn] 血月號角生效！強制開啟 24 小時血月狂熱！")
+
+        elif not is_blood_moon_active():
+            treasury_res = (
+                supabase.table("Users")
+                .select("bank")
+                .eq("app_uuid", TREASURY_UUID)
+                .maybe_single()
+                .execute()
+            )
+            treasury_data = getattr(treasury_res, "data", None) if treasury_res else None
+            treasury_bank = int(treasury_data.get("bank") or 0) if treasury_data else 0
+
+            active_events_resp = supabase.table("Events").select("event_id").eq("status", 0).execute()
+            today_matches_count = len(getattr(active_events_resp, "data", []) if active_events_resp else [])
+            fever_threshold = min(500000, 10000 * (fever_count ** 2))
+
+            if (treasury_bank >= fever_threshold) and (today_matches_count >= 5):
+                record_transaction(
+                    app_uuid=TREASURY_UUID,
+                    tx_type="blood_moon_burn",
+                    amount=-fever_threshold,
+                    target_uuid="SYSTEM_BURN",
+                )
+                new_fever_count = fever_count + 1
+                supabase.table("System_State").update({
+                    "fever_count": new_fever_count,
+                    "blood_moon_expires_at": next_day_0700.isoformat(),
+                    "updated_at": now_utc.isoformat(),
+                }).eq("id", 1).execute()
+
+    except Exception as e:
+        print(f"🚨 [Settlement Engine Fatal Error] 結算引擎發生異常: {e}")
+
+async def _execute_revert_by_event_id(target_event_id: int) -> dict:
+    event_str = str(target_event_id)
+    tx_resp = (
+        supabase.table("Transactions")
+        .select("*")
+        .eq("event_id", event_str)
+        .in_("tx_type", ["bet_win", "blood_moon_rebate", "parasite_leech_gain"])
+        .execute()
+    )
+    tx_list = getattr(tx_resp, "data", []) if tx_resp else []
+
+    reverted_count = 0
+    for index, tx in enumerate(tx_list):
+        if index % 10 == 0:
+            await asyncio.sleep(0.05)
+
+        original_amount = int(tx.get("amount") or 0)
+        if original_amount <= 0:
+            continue
+
+        revert_map = {
+            "bet_win": "revert_win",
+            "blood_moon_rebate": "revert_rebate",
+            "parasite_leech_gain": "revert_leech",
+        }
+        revert_type = revert_map.get(tx["tx_type"], "revert_tx")
+
+        res = record_transaction(
+            app_uuid=tx["app_uuid"],
+            tx_type=revert_type,
+            amount=-original_amount,
+            target_uuid="SYSTEM_REVERT",
+            event_id=event_str,
+        )
+        if res["success"]:
+            reverted_count += 1
+
+    supabase.table("Bets").update({"status": 0}).eq("event_id", target_event_id).execute()
+    supabase.table("Events").update({"status": 0, "winning_choice": None}).eq("event_id", target_event_id).execute()
+
+    return {
+        "status": "reverted",
+        "event_id": event_str,
+        "compensating_transactions_issued": reverted_count,
+        "message": f"賽事 #{event_str} 結算已無損沖銷倒帶 ({reverted_count} 筆帳務退回)，所有相關注單已恢復為待結算狀態！",
+    }
+
+async def _execute_respec_all_players() -> dict:
+    u_resp = (
+        supabase.table("Users")
+        .select("app_uuid, talent_points, prop_points, active_buffs")
+        .neq("user_id", TREASURY_UUID)
+        .not_.is_("app_uuid", "null")
+        .execute()
+    )
+    users = getattr(u_resp, "data", []) if u_resp else []
+
+    respec_count = 0
+    for idx, u in enumerate(users):
+        if idx % 10 == 0:
+            await asyncio.sleep(0.05)
+
+        uid = u.get("app_uuid")
+        if not uid:
+            continue
+
+        buffs = {**DEFAULT_ACTIVE_BUFFS, **(u.get("active_buffs") or {})}
+        spent_tp = int(buffs.get("spent_talent_points") or 0)
+        spent_pp = int(buffs.get("spent_prop_points") or 0)
+
+        new_tp = int(u.get("talent_points") or 0) + spent_tp
+        new_pp = int(u.get("prop_points") or 0) + spent_pp
+
+        buffs["spent_talent_points"] = 0
+        buffs["spent_prop_points"] = 0
+
+        supabase.table("Users").update({
+            "talent_points": new_tp,
+            "prop_points": new_pp,
+            "rng_talents": DEFAULT_TALENTS,
+            "prop_probabilities": DEFAULT_PROP_PROBS,
+            "active_buffs": buffs,
+        }).eq("app_uuid", uid).execute()
+
+        respec_count += 1
+
+    return {
+        "status": "success",
+        "players_respecced": respec_count,
+        "message": f"已完成全服 {respec_count} 名玩家的雙樹洗點與已消耗點數 (TP/PP) 全額退還！",
+    }
+
+@router.post("/daily_settlement")
+async def execute_daily_settlement(
+    background_tasks: BackgroundTasks,
+    x_cron_secret: str = Header(None),
+):
+    if x_cron_secret != CRON_SECRET:
+        raise HTTPException(status_code=401, detail="Unauthorized Cron Trigger")
+
+    background_tasks.add_task(run_settlement_engine)
+    return {
+        "status": "success",
+        "message": "07:00 HKT Dual-Oracle Settlement, Weekly Podium Engine & Blood Moon started.",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+@router.post("/fetch_matches")
+async def trigger_fetch_matches(x_cron_secret: str = Header(None)):
+    if x_cron_secret != CRON_SECRET:
+        raise HTTPException(status_code=401, detail="Unauthorized Cron Trigger")
+
+    count = await fetch_and_open_matches()
+    return {
+        "status": "success",
+        "new_matches_opened": count,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+@router.post("/revert")
+async def revert_event_settlement(
+    req: RevertRequest,
+    x_cron_secret: str = Header(None),
+):
+    if x_cron_secret != CRON_SECRET:
+        raise HTTPException(status_code=401, detail="Unauthorized Cron Trigger")
 
     try:
-        test_user = supabase.table("Users").select("app_uuid").limit(1).execute()
-        odds_key = os.getenv("ODDS_API_KEY")
-        if not odds_key: print("WARNING: ODDS_API_KEY is missing.")
+        target_event_id = int(req.event_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="無效的 event_id 格式。")
 
-        print("DEBUG: Settlement logic executed.")
-        return {
-            "status": "success",
-            "message": "CasinOYS V5 Settlement Engine Triggered",
-            "database_check": "OK" if test_user else "FAILED"
+    return await _execute_revert_by_event_id(target_event_id)
+
+@router.post("/respec_all")
+async def respec_all_players(x_cron_secret: str = Header(None)):
+    if x_cron_secret != CRON_SECRET:
+        raise HTTPException(status_code=401, detail="Unauthorized Cron Trigger")
+
+    return await _execute_respec_all_players()
+
+@router.post("/admin_action")
+async def execute_mastermind_admin_action(
+    req: AdminActionRequest,
+    user = Depends(get_current_user),
+):
+    """
+    【Mastermind 專屬全能管理與 UAT 沙盒端點】
+    僅限以 Mastermind PIN 登入之管理員帳號呼叫，支援退水倒帶、全服洗點、道具發放、球賽注入與手動結算！
+    """
+    app_uuid = user.id
+    u_resp = supabase.table("Users").select("*").eq("app_uuid", app_uuid).maybe_single().execute()
+    u_data = getattr(u_resp, "data", None) if u_resp else None
+    if not u_data:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    buffs = {**DEFAULT_ACTIVE_BUFFS, **(u_data.get("active_buffs") or {})}
+    if app_uuid != UAT_MOCK_UUID and not buffs.get("is_admin"):
+        raise HTTPException(status_code=403, detail="權限遭拒：僅限 Mastermind 管理員帳號可執行此操作。")
+
+    act = req.action.upper().strip()
+    payload = req.payload or {}
+
+    # 1. 退水 / 賽事結算無損倒帶 (Revert / Refund Event)
+    if act == "REVERT_EVENT":
+        eid = int(payload.get("event_id") or 0)
+        if eid <= 0:
+            raise HTTPException(status_code=400, detail="請輸入有效的賽事 Event ID。")
+        res = await _execute_revert_by_event_id(eid)
+        return {"message": res["message"]}
+
+    # 2. 全服雙樹洗點與退還點數 (Respec & Refund All TP/PP)
+    elif act == "RESPEC_ALL":
+        res = await _execute_respec_all_players()
+        return {"message": res["message"]}
+
+    # 3. 手動強制結算單場賽事 (Force Settle Match with Winner A/B/C)
+    elif act == "FORCE_SETTLE_EVENT":
+        eid = int(payload.get("event_id") or 0)
+        win_choice = str(payload.get("winning_choice") or "A").upper()
+        if eid <= 0 or win_choice not in ("A", "B", "C"):
+            raise HTTPException(status_code=400, detail="請選擇有效賽事與勝方選項 (A/B/C)。")
+        settled_bets = await settle_single_event_by_choice(eid, win_choice)
+        return {"message": f"⚡ 已強制結算賽事 #{eid} (勝方: {win_choice})，共處理 {settled_bets} 筆注單！"}
+
+    # 4. 一鍵發放指定道具至背包 (Grant Specific Prop P01~P10)
+    elif act == "GRANT_PROP":
+        p_code = str(payload.get("prop_code") or "P08").upper()
+        p_tier = str(payload.get("tier") or "greater").lower()
+        if p_code not in PROP_DEFINITIONS:
+            raise HTTPException(status_code=400, detail="無效的道具代碼。")
+        inv = list(u_data.get("inventory") or [])
+        new_prop = {
+            "item_uid": str(uuid.uuid4())[:8],
+            "prop_code": p_code,
+            "tier": "greater" if p_tier == "greater" else "weaker",
+            "charges": 2 if (p_code == "P10" and p_tier == "greater") else 1,
+            "spied_targets": [],
+            "expires_at_0700": None,
+            "obtained_at": datetime.now(timezone.utc).isoformat(),
         }
-    except Exception as e:
-        print(f"CRITICAL ERROR: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Internal Logic Crash: {str(e)}")
+        inv.append(new_prop)
+        supabase.table("Users").update({"inventory": inv}).eq("app_uuid", app_uuid).execute()
+        return {"message": f"🎁 已發放 [{p_code}] ({p_tier.upper()}) 至你的背包！"}
 
-@router.get("/treasury")
-async def get_treasury_status():
-    """獲取國庫 M0 總量與 Fever 狀態。"""
-    try:
-        # 計算全服餘額總和作為 M0 (若資料量龐大，後續建議改為 CronJob 快取)
-        users = supabase.table("Users").select("bank").execute()
-        user_list = getattr(users, 'data', []) if users else []
-        current_m0 = sum(u.get("bank", 0) for u in user_list)
+    # 5. 一鍵清空 5 格戰術腰帶與所有每日冷卻 (Clear Belt & Cooldowns)
+    elif act == "CLEAR_BELT_AND_COOLDOWNS":
+        supabase.table("Active_Effects").update({"status": 1}).eq("owner_uuid", app_uuid).eq("status", 0).execute()
+        buffs["tax_free_until"] = None
+        buffs["last_supply_claim"] = None
+        buffs["last_username_change"] = None
+        buffs["boosted_matches"] = []
+        supabase.table("Users").update({
+            "inventory": [],
+            "last_claim": None,
+            "daily_mystery_count": 0,
+            "active_buffs": buffs,
+        }).eq("app_uuid", app_uuid).execute()
+        return {"message": "🧹 已清空 5 格戰術腰帶並重置今日簽到、補給、盲盒與改名冷卻！"}
 
-        # 假設目前 Fever Count 為 1 (後續可從 Settings 表撈取)
-        fever_count = 1
-        
-        # 國庫公式：min(500,000, 10,000 * FeverCount^2)
-        threshold = min(500000, 10000 * (fever_count ** 2))
-        
-        # 百分比上限 100%
-        percentage = min(100, (current_m0 / threshold) * 100) if threshold > 0 else 0
+    # 6. 調整自身測試數值 (加錢、加點數、改 VIP、改連勝)
+    elif act == "TWEAK_SELF":
+        add_bank = int(payload.get("add_bank") or 0)
+        add_tp = int(payload.get("add_tp") or 0)
+        add_pp = int(payload.get("add_pp") or 0)
+        set_vip = payload.get("set_vip")
+        set_streak = payload.get("set_streak")
 
-        return {
-            "current_m0": current_m0,
-            "threshold": threshold,
-            "fever_count": fever_count,
-            "percentage": round(percentage, 2)
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        if add_bank != 0:
+            record_transaction(
+                app_uuid=app_uuid,
+                tx_type="admin_sandbox_grant",
+                amount=add_bank,
+                target_uuid="SYSTEM_SANDBOX",
+            )
+
+        updates = {}
+        if add_tp != 0:
+            updates["talent_points"] = max(0, int(u_data.get("talent_points") or 0) + add_tp)
+        if add_pp != 0:
+            updates["prop_points"] = max(0, int(u_data.get("prop_points") or 0) + add_pp)
+        if set_vip is not None:
+            updates["daily_lvl"] = max(1, int(set_vip))
+        if set_streak is not None:
+            updates["current_streak"] = max(0, int(set_streak))
+
+        if updates:
+            supabase.table("Users").update(updates).eq("app_uuid", app_uuid).execute()
+
+        return {"message": "⚡ 測試帳號數值已更新！"}
+
+    # 7. 一鍵生成 5 場跨聯賽模擬測試球賽 (Seed Mock Matches)
+    elif act == "SEED_MOCK_MATCHES":
+        now_ts = int(time.time())
+        mock_matches = [
+            ("[EPL] Tottenham Hotspur vs Arsenal", 2.45, 3.50, 2.75),
+            ("[UCL] Real Madrid vs Bayern Munich", 1.95, 3.80, 3.60),
+            ("[LA_LIGA] Barcelona vs Atletico Madrid", 1.75, 3.70, 4.50),
+            ("[SERIE_A] Inter Milan vs AC Milan", 2.10, 3.40, 3.45),
+            ("[FA_CUP] Manchester City vs Wrexham", 1.15, 7.50, 14.00),
+        ]
+        inserted = 0
+        for idx, (m_title, oa, ob, oc) in enumerate(mock_matches):
+            supabase.table("Events").insert({
+                "title": m_title,
+                "odds_a": oa,
+                "odds_b": ob,
+                "odds_c": oc,
+                "status": 0,
+                "creator_id": f"MOCK_{now_ts}_{idx}",
+                "created_at": now_ts,
+                "commence_time": now_ts + 7200,
+            }).execute()
+            inserted += 1
+        return {"message": f"⚽ 已成功注入 {inserted} 場跨聯賽模擬測試盤口！"}
+
+    # 8. 一鍵開關血月狂熱 (Toggle Blood Moon)
+    elif act == "TOGGLE_BLOOD_MOON":
+        currently_active = is_blood_moon_active()
+        if currently_active:
+            supabase.table("System_State").update({
+                "blood_moon_expires_at": None,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("id", 1).execute()
+            return {"message": "🌑 已手動關閉血月狂熱（恢復常規模式）！"}
+        else:
+            exp = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+            supabase.table("System_State").update({
+                "blood_moon_expires_at": exp,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("id", 1).execute()
+            return {"message": "🩸 已強制點燃 24 小時血月狂熱（全服免稅、輸單20%退水、All-in暴擊）！"}
+
+    # 9. 一鍵注資國庫 +$200,000 (Fund Treasury)
+    elif act == "FUND_TREASURY":
+        record_transaction(
+            app_uuid=TREASURY_UUID,
+            tx_type="admin_treasury_inject",
+            amount=200000,
+            target_uuid=app_uuid,
+        )
+        return {"message": "🏦 已向國庫注入 $200,000 測試資金！"}
+
+    # 10. 一鍵觸發真實 API 抓盤 / 週冠結算測試
+    elif act == "FETCH_LIVE_MATCHES":
+        cnt = await fetch_and_open_matches()
+        return {"message": f"📡 真實預言機抓盤完成，新增 {cnt} 場賽事！"}
+
+    elif act == "TEST_WEEKLY_PODIUM":
+        await process_weekly_championship_rewards(force_current_week=True)
+        return {"message": "🏆 已根據本週當前純賭球淨利強制執行一次週冠三甲派獎！"}
+
+    raise HTTPException(status_code=400, detail=f"未知的管理指令: {act}")
