@@ -1,7 +1,7 @@
 # CasinOYS V6.5 待辦事項與執行藍圖 (TODO & Roadmap)
 
-> **當前專案階段**：**Step 6（Production 雲端部署）**
-> 根目錄 `C:\Users\okop6\SakunaBot` 已完成 V6.5 前後端核心實裝與離線創世金鑰遷移（Step 5）。以下為正式部署與開服後優化清單。
+> **當前專案階段**：**Step 6 已完成（Production 正式上線）→ 進入 P3 開服後優化**
+> 根目錄 `C:\Users\okop6\SakunaBot` 已完成 V6.5 前後端核心實裝、離線創世金鑰遷移（Step 5）與免費雲端上線驗收（Step 6）。以下為開服後優化清單。
 
 ---
 
@@ -36,12 +36,12 @@
 
 > 詳細部署檢查清單請參閱 `@docs/MIGRATION_RUNBOOK.md`。
 
-* **[ ] 後端部署至常駐容器 (Render / Railway / Fly.io)**
-  * 說明：部署 FastAPI，設定 `ENV=production`、非預設值 `UAT_MASTER_PIN`、`x-cron-secret` 與 Supabase / 預言機金鑰，確保 `BackgroundTasks` 穩定執行。
-* **[ ] 前端部署至 Vercel**
-  * 說明：部署 Next.js 14.2.15，設定環境變數 `BACKEND_URL` 指向後端常駐網址，驗證 `/api/:path*` Rewrite 代理正常。
-* **[ ] 設定 GitHub Actions Cron 定時排程**
-  * 說明：設定每日 **07:00 HKT** 準時發送 `POST /api/internal/daily_settlement`（帶 `x-cron-secret` Header）。
+* **[x] 後端部署至常駐容器 (Render Free Tier - Singapore)**
+  * 說明：已透過 [Dockerfile](file:///c:/Users/okop6/SakunaBot/Dockerfile) 與 [render.yaml](file:///c:/Users/okop6/SakunaBot/render.yaml) 部署至 `https://casinoys-v65-backend.onrender.com`，設定 `ENV=production`、非預設值 `UAT_MASTER_PIN` / `CRON_SECRET`、`CORS_ORIGINS=https://casinoys.vercel.app` 與 Supabase / 預言機金鑰；實測 `/api/health` 回傳 `200`（`ACAO=https://casinoys.vercel.app`）、`DEV_UAT_TOKEN` 回傳 `401`、錯誤 `x-cron-secret` 回傳 `401`。
+* **[x] 前端部署至 Vercel (Hobby)**
+  * 說明：已部署 Next.js 14.2.15 至 `https://casinoys.vercel.app`，設定環境變數 `BACKEND_URL` 指向 Render 後端網址；實測首頁 `200`、`/api/health` Rewrite 代理 `200`、`/api/betting/matches` 連通 Supabase 回傳 `200`。
+* **[x] 設定 GitHub Actions Cron 定時排程**
+  * 說明：已建立 [daily-settlement.yml](file:///c:/Users/okop6/SakunaBot/.github/workflows/daily-settlement.yml) 於 `main` 分支（每日 **07:00 HKT** / UTC `23:00`），內建 `/api/health` 喚醒重試後發送 `POST /api/internal/daily_settlement`（帶 `x-cron-secret` Header）。
 
 ---
 
