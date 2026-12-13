@@ -11,11 +11,21 @@ from dotenv import load_dotenv
 load_dotenv()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 
 # Mastermind 專屬固定 UUID 與 4 位數登入 PIN (可在 .env 自訂，預設 PIN 為 9999)
 UAT_MOCK_UUID = os.getenv("UAT_MOCK_UUID") or "MASTERMIND_UAT_001"
-UAT_MASTER_PIN = os.getenv("UAT_MASTER_PIN") or "9999"
+DEFAULT_UAT_MASTER_PIN = "9999"
+UAT_MASTER_PIN = os.getenv("UAT_MASTER_PIN") or DEFAULT_UAT_MASTER_PIN
+
+def is_production() -> bool:
+    """判斷當前是否為 Production 環境。"""
+    return os.getenv("ENV", "development").strip().lower() == "production"
+
+if is_production() and UAT_MASTER_PIN == DEFAULT_UAT_MASTER_PIN:
+    raise RuntimeError(
+        "Security Error: UAT_MASTER_PIN must be set to a non-default value when ENV=production."
+    )
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise ValueError("Missing Supabase environment variables.")
@@ -40,8 +50,10 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
     """
     token = credentials.credentials.strip()
 
-    # 1. UAT 本地壓力測試後門
+    # 1. UAT 本地壓力測試後門 (Production 環境強制鎖死)
     if token == "DEV_UAT_TOKEN":
+        if is_production():
+            raise HTTPException(status_code=401, detail="DEV_UAT_TOKEN is disabled in production.")
         return UserContext(user_id=UAT_MOCK_UUID)
 
     # 2. V6.5 零摩擦極速通行證 (Callsign + PIN 簽發之永久 Token)

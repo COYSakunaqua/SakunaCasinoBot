@@ -65,7 +65,7 @@ export const ArenaView: React.FC = () => {
     return Array.from(set);
   }, [matches]);
 
-  // 找出玩家目前未結算注單中已押注過的賽事方向 (防套利前端鎖定提示)
+  // 找出玩家目前未結算注單中已押注過的賽事方向 (防套利前端鎖定提示) 與盲盒鎖定場次
   const lockedChoiceByEvent = useMemo(() => {
     const map: Record<string, 'A' | 'B' | 'C'> = {};
     (myBets || []).forEach((b) => {
@@ -74,6 +74,16 @@ export const ArenaView: React.FC = () => {
       }
     });
     return map;
+  }, [myBets]);
+
+  const mysteryLockedEvents = useMemo(() => {
+    const set = new Set<string>();
+    (myBets || []).forEach((b) => {
+      if (b.status === 'pending' && b.is_mystery_box && b.event_id) {
+        set.add(String(b.event_id));
+      }
+    });
+    return set;
   }, [myBets]);
 
   // 根據頂部篩選器過濾球賽列表
@@ -396,8 +406,10 @@ export const ArenaView: React.FC = () => {
                 const isBoosted = Boolean(match.is_p08_boosted);
                 const isThisMatchSelected = selectedMatchId === match.event_id;
                 const lockedSide = lockedChoiceByEvent[String(match.event_id)];
+                const isMysteryLocked = mysteryLockedEvents.has(String(match.event_id));
 
                 const handleSelectOption = (choice: 'A' | 'B' | 'C') => {
+                  if (isMysteryLocked) return;
                   if (lockedSide && lockedSide !== choice) return;
                   if (isThisMatchSelected && selectedChoice === choice) {
                     setSelectedMatchId(null);
@@ -429,15 +441,22 @@ export const ArenaView: React.FC = () => {
                           {match.clean_title || match.title}
                         </span>
                       </div>
-                      {isBoosted ? (
-                        <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9px] font-semibold shrink-0">
-                          <span>⚡</span> P08: 1.5x
-                        </div>
-                      ) : lockedSide ? (
-                        <span className="text-[9px] text-emerald-400 shrink-0">
-                          [LOCKED: {lockedSide}]
-                        </span>
-                      ) : null}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isBoosted && (
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9px] font-semibold">
+                            <span>⚡</span> P08: 1.5x
+                          </div>
+                        )}
+                        {isMysteryLocked ? (
+                          <span className="text-[9px] px-1.5 py-0.5 bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold">
+                            [🎁 BOX_LOCKED]
+                          </span>
+                        ) : !isBoosted && lockedSide ? (
+                          <span className="text-[9px] text-emerald-400">
+                            [LOCKED: {lockedSide}]
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
 
                     {/* 3-Way Odds Grid */}
@@ -451,17 +470,17 @@ export const ArenaView: React.FC = () => {
                       ).map((opt) => {
                         const isPicked =
                           isThisMatchSelected && selectedChoice === opt.code;
-                        const isBlockedByAntiArb =
-                          Boolean(lockedSide) && lockedSide !== opt.code;
+                        const isBlocked =
+                          isMysteryLocked || (Boolean(lockedSide) && lockedSide !== opt.code);
 
                         return (
                           <button
                             key={opt.code}
                             type="button"
-                            disabled={isBlockedByAntiArb}
+                            disabled={isBlocked}
                             onClick={() => handleSelectOption(opt.code)}
                             className={`p-2 text-center transition-colors relative border ${
-                              isBlockedByAntiArb
+                              isBlocked
                                 ? 'bg-zinc-950/50 border-white/5 opacity-35 cursor-not-allowed'
                                 : isPicked
                                 ? 'bg-emerald-500/20 border-emerald-500 shadow-[inset_0_0_12px_rgba(16,185,129,0.15)]'

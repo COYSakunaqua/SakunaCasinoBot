@@ -1,6 +1,7 @@
 # backend/routers/props.py
 import asyncio
 import random
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Union
@@ -8,7 +9,7 @@ from typing import Optional, Union
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from backend.utils.dependencies import get_current_user, supabase
+from backend.utils.dependencies import get_current_user, supabase, UAT_MOCK_UUID
 from backend.utils.ledger import TREASURY_UUID, is_blood_moon_active, record_transaction
 
 # V6 規範：子路由內部絕對不帶 /api 前綴
@@ -17,11 +18,18 @@ router = APIRouter(prefix="/props", tags=["Props & Arsenal"])
 MAX_INVENTORY_SIZE = 5
 HKT = timezone(timedelta(hours=8))
 
+def compute_b_norm(vip: int, streak: int) -> int:
+    """方案 C 正常水位基礎日薪 B_norm（同時作為模組 2 階梯息與 P04 本金封頂的共用基準）。"""
+    safe_vip = max(1, int(vip or 1))
+    streak_mult = 2.0 if int(streak or 0) >= 7 else 1.0
+    b_norm_raw = (10000.0 + 2600.0 * ((safe_vip - 1) ** 1.15)) * streak_mult
+    return int(round(b_norm_raw / 100.0) * 100)
+
 # 10 大道具基礎機率、Min/Max 邊界與靜態說明
 PROP_DEFINITIONS = {
     "P01": {
         "name": "Parasite Contract (寄生抽成契約)",
-        "base": 5, "min": 2, "max": 10,
+        "base": 5, "min": 2, "max": 9,
         "weaker_desc": "奪取指定玩家未來 24h 下注總派彩的 20% (扣稅前吸血，生效期間佔用 1 格槽位)",
         "greater_desc": "奪取指定玩家未來 24h 下注總派彩的 40% (扣稅前吸血，生效期間佔用 1 格槽位)",
     },
@@ -33,49 +41,49 @@ PROP_DEFINITIONS = {
     },
     "P03": {
         "name": "Tome of Talent (天賦之書)",
-        "base": 8, "min": 4, "max": 15,
+        "base": 8, "min": 4, "max": 14,
         "weaker_desc": "立即獲得 1 點 RNG 天賦點數",
         "greater_desc": "立即獲得 2 點 RNG 天賦點數",
     },
     "P04": {
         "name": "Time Capsule (時間複利膠囊)",
-        "base": 5, "min": 2, "max": 10,
-        "weaker_desc": "自選：立即領取當前存款 2% / 24h 後自動結算 4% / 48h 後自動結算 8% (倒數期間佔用 1 格槽位)",
-        "greater_desc": "自選：立即領取當前存款 2% / 12h 後自動結算 4% / 24h 後自動結算 8% (倒數期間佔用 1 格槽位)",
+        "base": 7, "min": 3, "max": 12,
+        "weaker_desc": "自選：立即領取當前存款 2% / 24h 後自動結算 4% / 48h 後自動結算 8%（計息本金上限 20×B_norm，倒數期間佔用 1 格槽位）",
+        "greater_desc": "自選：立即領取當前存款 2% / 12h 後自動結算 4% / 24h 後自動結算 8%（計息本金上限 20×B_norm，倒數期間佔用 1 格槽位）",
     },
     "P05": {
         "name": "Treasury Heist (國庫劫掠令)",
-        "base": 12, "min": 5, "max": 20,
+        "base": 9, "min": 4, "max": 15,
         "weaker_desc": "自選：立即偷取國庫 5% / 24h 後自動偷 10% / 48h 後自動偷 15% (倒數期間佔用 1 格槽位)",
         "greater_desc": "自選：立即偷取國庫 10% / 24h 後自動偷 15% / 48h 後自動偷 20% (倒數期間佔用 1 格槽位)",
     },
     "P06": {
         "name": "VIP Discount Coupon (階級折價券)",
-        "base": 13, "min": 5, "max": 22,
+        "base": 6, "min": 3, "max": 11,
         "weaker_desc": "下次升級費減免 8% (VIP<=10) / 4% (VIP>10)，可無限疊加",
         "greater_desc": "下次升級費減免 16% (VIP<=10) / 8% (VIP>10)，可無限疊加",
     },
     "P07": {
         "name": "Dynamic Relic (連勝火種 / 增殖箱)",
-        "base": 11, "min": 5, "max": 20,
+        "base": 14, "min": 6, "max": 22,
         "weaker_desc": "未滿 7 天連勝時：立即將連勝拉滿至 7 天！｜已滿 7 天連勝：隨機獲得 1 個 Weaker 道具",
         "greater_desc": "未滿 7 天連勝時：立即將連勝拉滿至 7 天！｜已滿 7 天連勝：隨機獲得 1 個 Greater 道具",
     },
     "P08": {
         "name": "Odds Amplifier x1.5 (單場賠率增幅卡)",
-        "base": 15, "min": 5, "max": 25,
+        "base": 6, "min": 3, "max": 11,
         "weaker_desc": "隨機單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月禁用)",
         "greater_desc": "自選單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月禁用)",
     },
     "P09": {
         "name": "Tax Shield (免稅金牌)",
-        "base": 15, "min": 5, "max": 25,
+        "base": 20, "min": 8, "max": 28,
         "weaker_desc": "未來 24 小時內所有贏單派彩 0% 免稅 (生效期間佔用 1 格槽位)",
         "greater_desc": "未來 48 小時內所有贏單派彩 0% 免稅 (生效期間佔用 1 格槽位)",
     },
     "P10": {
         "name": "Spy Glass (情報窺探鏡)",
-        "base": 15, "min": 8, "max": 30,
+        "base": 24, "min": 12, "max": 34,
         "weaker_desc": "鎖定 1 名玩家持續即時監看其未結算注單，佔用槽位並於隔日 07:00 HKT 自動銷毀",
         "greater_desc": "鎖定最多 2 名玩家持續即時監看其未結算注單，佔用槽位並於隔日 07:00 HKT 自動銷毀",
     },
@@ -88,6 +96,7 @@ DEFAULT_ACTIVE_BUFFS = {
     "upgrade_discount_pct": 0,
     "boosted_matches": [],
     "last_username_change": None,
+    "mystery_reset_day": None,
     "spent_talent_points": 0,
     "spent_prop_points": 0,
 }
@@ -125,6 +134,15 @@ def get_next_0700_hkt_utc_iso() -> str:
     if now_hkt >= target_0700:
         target_0700 += timedelta(days=1)
     return target_0700.astimezone(timezone.utc).isoformat()
+
+def get_daily_0700_anchor_hkt_str() -> str:
+    """
+    計算當前所屬的『每日 07:00 HKT』結算日字串 (YYYY-MM-DD)。
+    若現在尚未滿當日 07:00 HKT，則歸屬於前一日。
+    """
+    now_hkt = datetime.now(HKT)
+    anchor_date = now_hkt.date() if now_hkt.hour >= 7 else (now_hkt - timedelta(days=1)).date()
+    return anchor_date.strftime("%Y-%m-%d")
 
 def cleanup_expired_p10_items(app_uuid: str, inventory: list) -> list:
     if not inventory:
@@ -209,14 +227,24 @@ async def process_matured_vaults():
             owner_uuid = eff["owner_uuid"]
             rate = float(eff.get("rate") or 0.0)
 
-            supabase.table("Active_Effects").update({"status": 1}).eq("effect_id", eff_id).execute()
+            upd = (
+                supabase.table("Active_Effects")
+                .update({"status": 1})
+                .eq("effect_id", eff_id)
+                .eq("status", 0)
+                .execute()
+            )
+            if not getattr(upd, "data", None):
+                continue
 
             if eff_type == "P04_CAPSULE":
-                u_res = supabase.table("Users").select("bank").eq("app_uuid", owner_uuid).maybe_single().execute()
+                u_res = supabase.table("Users").select("bank, daily_lvl, current_streak").eq("app_uuid", owner_uuid).maybe_single().execute()
                 u_data = getattr(u_res, "data", None) if u_res else None
                 if u_data:
-                    curr_bank = int(u_data.get("bank") or 0)
-                    payout = int(curr_bank * rate)
+                    curr_bank = max(0, int(u_data.get("bank") or 0))
+                    b_norm = compute_b_norm(u_data.get("daily_lvl"), u_data.get("current_streak"))
+                    capped_bank = min(curr_bank, 20 * b_norm)
+                    payout = int(capped_bank * rate)
                     if payout > 0:
                         record_transaction(
                             app_uuid=owner_uuid,
@@ -248,7 +276,7 @@ async def process_matured_vaults():
         print(f"⚠️ [Vault Auto-Settler Error] 自動結算延遲金庫異常: {e}")
 
 def roll_one_prop(prob_map: dict, force_tier: Optional[str] = None, exclude_p07: bool = False) -> dict:
-    tier = force_tier if force_tier in ("weaker", "greater") else ("greater" if random.random() < 0.10 else "weaker")
+    tier = force_tier if force_tier in ("weaker", "greater") else ("greater" if random.random() < 0.15 else "weaker")
 
     pool_keys = [k for k in DEFAULT_PROP_PROBS.keys() if not (exclude_p07 and k == "P07")]
     pool_weights = [float(prob_map.get(k, DEFAULT_PROP_PROBS[k])) for k in pool_keys]
@@ -330,7 +358,7 @@ async def get_props_status(user = Depends(get_current_user)):
 
     all_u_resp = (
         supabase.table("Users")
-        .select("username, daily_lvl")
+        .select("app_uuid, username, daily_lvl, active_buffs")
         .neq("user_id", TREASURY_UUID)
         .not_.is_("app_uuid", "null")
         .execute()
@@ -339,6 +367,8 @@ async def get_props_status(user = Depends(get_current_user)):
         {"username": r["username"], "vip": r.get("daily_lvl", 1)}
         for r in (getattr(all_u_resp, "data", []) if all_u_resp else [])
         if r.get("username")
+        and r.get("app_uuid") != UAT_MOCK_UUID
+        and not bool((r.get("active_buffs") or {}).get("is_admin"))
     ]
 
     return {
@@ -373,8 +403,8 @@ async def update_username(req: UpdateUsernameRequest, user = Depends(get_current
 
     if len(clean_name) < 2 or len(clean_name) > 20:
         raise HTTPException(status_code=400, detail="暱稱長度必須介於 2 ~ 20 個字元之間。")
-    if clean_name.upper() == TREASURY_UUID:
-        raise HTTPException(status_code=400, detail="禁止使用系統保留字 TREASURY。")
+    if clean_name.upper() in (TREASURY_UUID, "MASTERMIND"):
+        raise HTTPException(status_code=400, detail="禁止使用系統保留字 TREASURY 或 MASTERMIND。")
 
     u_resp = supabase.table("Users").select("active_buffs").eq("app_uuid", app_uuid).maybe_single().execute()
     u_data = getattr(u_resp, "data", None) if u_resp else None
@@ -526,7 +556,7 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
             raise HTTPException(status_code=400, detail="使用寄生契約必須指定目標玩家的 username。")
         t_resp = (
             supabase.table("Users")
-            .select("app_uuid, username")
+            .select("app_uuid, username, active_buffs")
             .eq("username", req.target_username.strip())
             .maybe_single()
             .execute()
@@ -536,6 +566,10 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
             raise HTTPException(status_code=404, detail=f"找不到暱稱為 {req.target_username} 的活躍玩家。")
         if t_user["app_uuid"] == app_uuid:
             raise HTTPException(status_code=400, detail="無法對自己施放寄生契約。")
+        if t_user["app_uuid"] == TREASURY_UUID:
+            raise HTTPException(status_code=400, detail="無法對國庫施放寄生契約。")
+        if t_user["app_uuid"] == UAT_MOCK_UUID or bool((t_user.get("active_buffs") or {}).get("is_admin")):
+            raise HTTPException(status_code=400, detail="無法對系統管理員施放寄生契約。")
 
         leech_rate = 0.40 if tier == "greater" else 0.20
         expires_at = (now_utc + timedelta(hours=24)).isoformat()
@@ -594,8 +628,11 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
         inventory.pop(target_idx)
 
         if delay == 0:
-            curr_bank = int(u_data.get("bank") or 0)
-            payout = int(curr_bank * rate)
+            curr_bank = max(0, int(u_data.get("bank") or 0))
+            curr_vip = max(1, int(u_data.get("daily_lvl") or 1))
+            b_norm = compute_b_norm(curr_vip, streak)
+            capped_bank = min(curr_bank, 20 * b_norm)
+            payout = int(capped_bank * rate)
             ledger_res = record_transaction(
                 app_uuid=app_uuid,
                 tx_type="prop_time_capsule",
@@ -697,11 +734,16 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
         if is_blood_moon_active():
             raise HTTPException(status_code=403, detail="血月狂熱期間禁止使用 P08 單場賠率增幅卡！")
 
-        ev_resp = supabase.table("Events").select("event_id, title").eq("status", 0).execute()
+        ev_resp = supabase.table("Events").select("event_id, title, commence_time").eq("status", 0).execute()
         open_events = getattr(ev_resp, "data", []) if ev_resp else []
         boosted_list = [int(x) for x in (active_buffs.get("boosted_matches") or [])]
 
-        unboosted_events = [e for e in open_events if int(e["event_id"]) not in boosted_list]
+        now_ts = int(time.time())
+        unboosted_events = [
+            e for e in open_events
+            if int(e["event_id"]) not in boosted_list
+            and (e.get("commence_time") is None or int(e["commence_time"]) > now_ts)
+        ]
         if not unboosted_events:
             raise HTTPException(
                 status_code=400,
@@ -760,7 +802,7 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
 
         t_resp = (
             supabase.table("Users")
-            .select("app_uuid, username, bank, daily_lvl")
+            .select("app_uuid, username, bank, daily_lvl, active_buffs")
             .eq("username", req_target)
             .maybe_single()
             .execute()
@@ -768,6 +810,12 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
         t_user = getattr(t_resp, "data", None) if t_resp else None
         if not t_user or not t_user.get("app_uuid"):
             raise HTTPException(status_code=404, detail=f"找不到暱稱為 {req_target} 的玩家。")
+        if t_user["app_uuid"] == app_uuid:
+            raise HTTPException(status_code=400, detail="無法對自己使用情報窺探鏡。")
+        if t_user["app_uuid"] == TREASURY_UUID:
+            raise HTTPException(status_code=400, detail="無法對國庫使用情報窺探鏡。")
+        if t_user["app_uuid"] == UAT_MOCK_UUID or bool((t_user.get("active_buffs") or {}).get("is_admin")):
+            raise HTTPException(status_code=400, detail="無法對系統管理員使用情報窺探鏡。")
 
         actual_username = t_user["username"]
 

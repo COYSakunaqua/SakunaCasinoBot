@@ -25,6 +25,7 @@
 
 * 若各文檔、程式碼或對話紀錄之間存在邏輯或數值衝突，一律以本文件（`@.agent/rules/project-rules.md`）與 `@docs/ARCHITECTURE.md` 作為最高標準（Single Source of Truth）。
 * **CRITICAL RULE**：絕對禁止憑空想像邏輯與虛報進度。若不確定現有程式碼狀態，Agent 必須直接讀取 Workspace 內的實際檔案進行查證。任何新機制的實作都必須確保 100% 遵守已敲定的 V6.5 經濟公式與紅線。
+* Always use trad chi to communicate, keep the specific terms in English when necessary
 
 ---
 
@@ -47,9 +48,9 @@
 5. **資金流動鐵律 (Immutable Ledger)**：任何玩家的餘額（`bank`）變動，**絕對不可**在 API 內直接使用 `UPDATE`。必須統一呼叫 `backend/utils/ledger.py` 的 `record_transaction()` 寫入不可篡改帳本。
 6. **災難復原禁令**：嚴禁對 `Transactions` 帳本執行 `DELETE` 操作。任何錯誤派彩皆須透過追加負項的「反向沖銷交易 (Compensating Transaction / `revert_win`)」進行沖銷。
 7. **RNG 天賦數學紅線**：
-   * **進攻 (Attack)**：指定屬性 $+1\%$，對應 `redraw` 強制 $-1\%$。
-   * **退守 (Defend)**：指定屬性 $-2\%$，對應 `redraw` 強制 $+2\%$。
-   * **5% 物理底線**：**除 `jackpot` (爆擊) 以外，所有機率屬性（`normal`, `lucky`, `unlucky`, `redraw`）均絕對不得低於 $5\%$。**
+   * **進攻 (Attack)**：指定屬性 $+1.5\%$，對應 `redraw` 強制 $-1.5\%$。
+   * **退守 (Defend)**：指定屬性 $-2.0\%$，對應 `redraw` 強制 $+2.0\%$。
+   * **5% 物理底線**：**除 `jackpot` (爆擊，範圍 $1\% \sim 5\%$) 以外，所有機率屬性（`normal`, `lucky`, `unlucky`, `redraw`）均必須嚴格大於 $5\%$（$\le 5.0\%$ 攔截）。**
    * **上限鎖死**：`jackpot` 爆擊機率物理上限鎖死為 $5\%$；`redraw` 重抽機率上限鎖死為 $15\%$。
 8. **Production 環境安全鎖死（強制規則）**：
    * `dependencies.py` 中的 `DEV_UAT_TOKEN` 字串後門**必須受 `ENV != "production"` 環境變數鎖死**，嚴禁在 Production 生效。

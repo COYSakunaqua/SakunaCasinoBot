@@ -1,0 +1,16 @@
+.git
+.github
+.next
+.env
+.env.*
+backups
+node_modules
+src
+venv
+.venv
+_old_archive
+scripts
+docs
+__pycache__
+*.pyc
+tsconfig.tsbuildinfo

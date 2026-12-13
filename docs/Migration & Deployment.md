@@ -21,25 +21,29 @@
 
 ---
 
-## 2. Step 6：Production 雲端部署架構
+## 2. Step 6：Production 雲端部署架構（100% 免費且免綁信用卡方案）
 
-### 2.1 Backend（FastAPI）— Render / Railway / Fly.io
-> **警告**：嚴禁將 FastAPI 部署於 Vercel Serverless，否則 `economy.py` 涓滴效應與 `internal.py` 每日結算的 `BackgroundTasks` 將在 HTTP 回應結束後遭強制中斷。
+### 2.1 Backend（FastAPI）— Render Free Tier（`singapore` 節點）
+> **警告**：嚴禁將 FastAPI 部署於 Vercel Serverless，否則 `economy.py` 涓滴效應與 `internal.py` 每日結算的 `BackgroundTasks` 將在 HTTP 回應結束後遭強制中斷。本專案已移除舊版 `vercel.json` 與 `api/`，並提供 [Dockerfile](file:///c:/Users/okop6/SakunaBot/Dockerfile) 與 [render.yaml](file:///c:/Users/okop6/SakunaBot/render.yaml)（Render Blueprint，追蹤 `main` 分支、免費方案每月 750 小時）。
+>
+> **免費方案特性**：Render Free Tier 閒置 15 分鐘會休眠（喚醒約 50 秒），前端 Axios timeout 已放寬至 65 秒，GitHub Actions 亦已內建 `/api/health` 喚醒重試。
 
 * **必要環境變數檢查清單**：
   * `ENV=production`（強制鎖死 `DEV_UAT_TOKEN` 與測試作弊指令 `TWEAK_SELF`, `GRANT_PROP`, `SEED_MOCK_MATCHES`, `CLEAR_BELT_AND_COOLDOWNS`）
-  * `UAT_MASTER_PIN=<非預設值機密 4 位數 PIN>`
-  * `CRON_SECRET=<供 GitHub Actions 驗證的 x-cron-secret>`
-  * `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`
+  * `UAT_MASTER_PIN=<非預設值機密 4 位數 PIN>`（`ENV=production` 時若仍為預設 `9999` 將 Fail-Fast 拒絕啟動）
+  * `CRON_SECRET=<供 GitHub Actions 驗證的 x-cron-secret>`（`ENV=production` 時若仍為預設字串將 Fail-Fast 拒絕啟動）
+  * `SUPABASE_URL` / `SUPABASE_KEY`（後端亦相容 `SUPABASE_SERVICE_ROLE_KEY`）
   * `ODDS_API_KEY`（The Odds API）
   * `API_FOOTBALL_KEY`（API-Football）
+  * `CORS_ORIGINS`（逗號分隔之允許來源，例如 Vercel 正式網域 `https://your-app.vercel.app`）
 
-### 2.2 Frontend（Next.js 14.2.15）— Vercel
-* 連結 GitHub Repository 並部署 `src/` 前端。
-* 設定環境變數 `BACKEND_URL` 指向 Render / Railway / Fly.io 的正式後端網址。
-* 驗證 `next.config.mjs` 的 `/api/:path*` Rewrite 代理可正常轉發請求且無 CORS 問題。
+### 2.2 Frontend（Next.js 14.2.15）— Vercel Hobby（免費方案）
+* 連結 GitHub Repository（`main` 分支）並部署 `src/` 前端。
+* 設定環境變數 `BACKEND_URL` 指向 Render 正式後端網址（例如 `https://casinoys-v65-backend.onrender.com`）。
+* 驗證 `next.config.mjs` 的 `/api/:path*` Rewrite 代理可正常轉發請求且無 CORS 問題（已自動清除尾端斜線）。
 
 ### 2.3 定時排程（GitHub Actions Cron）
-* 建立 `.github/workflows/daily-settlement.yml`。
-* 設定 Cron 排程為每日 **07:00 HKT**（UTC `23:00`）。
-* 執行指令：發送 `POST ${BACKEND_URL}/api/internal/daily_settlement`，並於 Header 夾帶 `x-cron-secret: ${{ secrets.CRON_SECRET }}`，觸發雙預言機結算、每週一週冠派獎與血月引擎判定。
+* 工作流程檔：[daily-settlement.yml](file:///c:/Users/okop6/SakunaBot/.github/workflows/daily-settlement.yml)（必須存在於預設分支 `main` 才會依排程自動執行）。
+* 設定 Cron 排程為每日 **07:00 HKT**（UTC `23:00`），並支援手動 `workflow_dispatch`。
+* 需於 GitHub Repo Settings → Secrets and variables → Actions 設定 `BACKEND_URL` 與 `CRON_SECRET`。
+* 執行步驟：先呼叫 `GET ${BACKEND_URL}/api/health` 喚醒容器並重試，再發送 `POST ${BACKEND_URL}/api/internal/daily_settlement`（帶 `x-cron-secret` Header），觸發雙預言機結算、每週一週冠派獎與血月引擎判定。

@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: casinoys-v65-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    healthCheckPath: /api/health
+    envVars:
+      - key: ENV
+        value: production
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: UAT_MASTER_PIN
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: ODDS_API_KEY
+        sync: false
+      - key: API_FOOTBALL_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false

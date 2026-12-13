@@ -53,7 +53,7 @@ def _ensure_mastermind_account_exists() -> dict:
             "app_uuid": TREASURY_UUID,
             "username": "TREASURY",
             "daily_lvl": 99,
-            "bank": 100000,
+            "bank": 0,
         }).execute()
 
     # 2. 確保 System_State id=1 存在
@@ -80,7 +80,7 @@ def _ensure_mastermind_account_exists() -> dict:
             "user_id": f"ADMIN_{UAT_MOCK_UUID[:12]}",
             "app_uuid": UAT_MOCK_UUID,
             "username": "Mastermind",
-            "glory_points": 9999,
+            "glory_points": 0,
             "daily_lvl": 8,
             "bank": 500000,
             "current_streak": 7,
@@ -187,10 +187,12 @@ async def bind_app_account(req: BindRequest):
             detail="創世驗證碼錯誤或已被使用！(若你是未參與過 Discord 版的全新玩家，請填 0000)",
         )
 
-    expires_at = datetime.fromisoformat(verify_data["expires_at"].replace("Z", "+00:00"))
-    if datetime.now(timezone.utc) > expires_at:
-        supabase.table("AppVerification").delete().eq("code", clean_code).execute()
-        raise HTTPException(status_code=400, detail="驗證碼已過期，請重新取得綁定金鑰。")
+    expires_at_str = verify_data.get("expires_at")
+    if expires_at_str:
+        expires_at = datetime.fromisoformat(str(expires_at_str).replace("Z", "+00:00"))
+        if datetime.now(timezone.utc) > expires_at:
+            supabase.table("AppVerification").delete().eq("code", clean_code).execute()
+            raise HTTPException(status_code=400, detail="驗證碼已過期，請重新取得綁定金鑰。")
 
     discord_id = verify_data["user_id"]
 
@@ -210,20 +212,28 @@ async def bind_app_account(req: BindRequest):
 
     all_users_resp = (
         supabase.table("Users")
-        .select("user_id, glory_points")
+        .select("user_id, app_uuid, glory_points, active_buffs")
         .neq("user_id", TREASURY_UUID)
         .order("glory_points", desc=True)
         .execute()
     )
-    users_list = getattr(all_users_resp, "data", []) if all_users_resp else []
+    users_list = [
+        u for u in (getattr(all_users_resp, "data", []) if all_users_resp else [])
+        if u.get("app_uuid") != UAT_MOCK_UUID
+        and not bool((u.get("active_buffs") or {}).get("is_admin"))
+        and not str(u.get("user_id") or "").startswith(("ADMIN_", "ROOKIE_"))
+    ]
 
     target_user_data = next((u for u in users_list if u["user_id"] == discord_id), None)
     if not target_user_data:
         raise HTTPException(status_code=404, detail="無法計算 Glory Points 排名。")
 
     rank = users_list.index(target_user_data) + 1
+    user_glory = int(target_user_data.get("glory_points") or 0)
 
-    if rank == 1:
+    if user_glory <= 0:
+        new_vip, bonus = 2, 5000
+    elif rank == 1:
         new_vip, bonus = 5, 50000
     elif rank == 2:
         new_vip, bonus = 4, 30000
@@ -238,21 +248,29 @@ async def bind_app_account(req: BindRequest):
 
     initial_points = max(0, new_vip - 1)
 
-    supabase.table("Users").update({
-        "app_uuid": new_app_uuid,
-        "username": clean_username,
-        "daily_lvl": new_vip,
-        "bank": 0,
-        "current_streak": 0,
-        "debt": 0,
-        "daily_mystery_count": 0,
-        "talent_points": initial_points,
-        "prop_points": initial_points,
-        "rng_talents": DEFAULT_TALENTS,
-        "prop_probabilities": DEFAULT_PROP_PROBS,
-        "inventory": [],
-        "active_buffs": initial_buffs,
-    }).eq("user_id", discord_id).execute()
+    bind_upd = (
+        supabase.table("Users")
+        .update({
+            "app_uuid": new_app_uuid,
+            "username": clean_username,
+            "daily_lvl": new_vip,
+            "bank": 0,
+            "current_streak": 0,
+            "debt": 0,
+            "daily_mystery_count": 0,
+            "talent_points": initial_points,
+            "prop_points": initial_points,
+            "rng_talents": DEFAULT_TALENTS,
+            "prop_probabilities": DEFAULT_PROP_PROBS,
+            "inventory": [],
+            "active_buffs": initial_buffs,
+        })
+        .eq("user_id", discord_id)
+        .is_("app_uuid", "null")
+        .execute()
+    )
+    if not getattr(bind_upd, "data", None):
+        raise HTTPException(status_code=400, detail="此 Discord 帳號的創世資金已被領取，禁止重複套利。")
 
     new_bank_val = 0
     if bonus > 0:
@@ -323,10 +341,12 @@ async def login_existing_agent(req: PinLoginRequest):
 
     app_uuid = matched_user["app_uuid"]
     uname = matched_user.get("username") or f"Agent-{str(app_uuid)[:4]}"
+    matched_buffs = matched_user.get("active_buffs") or {}
+    is_admin_flag = (app_uuid == UAT_MOCK_UUID) or bool(matched_buffs.get("is_admin"))
     return {
         "message": f"歡迎回來，{uname}！",
         "access_token": f"AGENT_TOKEN::{app_uuid}",
         "app_uuid": app_uuid,
         "username": uname,
-        "is_admin": app_uuid == UAT_MOCK_UUID,
+        "is_admin": is_admin_flag,
     }

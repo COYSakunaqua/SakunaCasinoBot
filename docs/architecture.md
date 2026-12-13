@@ -66,18 +66,19 @@ CasinOYS V6.5 已徹底捨棄 Discord 機器人的框架束縛（舊版檔案封
 
 ### 4.1 雙曲線經濟模型 (The Dual-Curve Economy)
 1. **創世重置 (Hard Reset)**：
-   * 老玩家輸入離線配發之 4 位數金鑰，依舊版 Glory Points 排名發放階梯空投，領取後舊債務與連勝歸零，驗證碼物理刪除：
-     * Rank 1：VIP 5 + $\$50,000$
-     * Rank 2：VIP 4 + $\$30,000$
-     * Rank 3：VIP 4
-     * Rank 4：VIP 3 + $\$10,000$
-     * Rank 5：VIP 3
-     * Rank 6 以下：VIP 2 + $\$5,000$
-   * 全新玩家輸入通用碼 `'0000'`：以 **VIP 1 + $\$0$** 起步。
+   * 老玩家輸入離線配發之 4 位數金鑰，僅針對舊 Discord 帳號計算 `glory_points` 排名（排除 `TREASURY`、`Mastermind` / 管理員與 `ROOKIE_*` 新手帳號）發放階梯空投與初始雙樹點數（`VIP - 1` 點 TP 與 PP），領取後舊債務與連勝歸零，驗證碼物理刪除（Burn-on-Use + 原子防並發鎖）：
+     * Rank 1：VIP 5 + $\$50,000$ + `4 TP / 4 PP`
+     * Rank 2：VIP 4 + $\$30,000$ + `3 TP / 3 PP`
+     * Rank 3：VIP 4 + `3 TP / 3 PP`
+     * Rank 4：VIP 3 + $\$10,000$ + `2 TP / 2 PP`
+     * Rank 5：VIP 3 + `2 TP / 2 PP`
+     * Rank 6 以下：VIP 2 + $\$5,000$ + `1 TP / 1 PP`
+   * 全新玩家輸入通用碼 `'0000'`：以 **VIP 1 + $\$0$ + `0 TP / 0 PP`** 起步。
+   * 系統實體與隔離：`TREASURY` 國庫初始化餘額為 `$\$0$`；`Mastermind` 管理員帳號於排行榜、週冠榜、涓滴效應、P01/P10 目標清單中全系統徹底隱形隔離。
 2. **回收端 (Sink — VIP 階級躍遷)**：
    * 二次方緩燃燒公式：
      $$\text{Cost} = 12,500 \times \text{VIP}^2$$
-   * 扣款成功後發放 $1$ 點 `talent_points`（可疊加 P06 折價券，上限折抵至 $100\%$ 即 $\$0$）。
+   * 扣款成功後發放 $1$ 點 `talent_points` 與 $1$ 點 `prop_points`（可疊加 P06 折價券，上限折抵至 $100\%$ 即 $\$0$）。
 3. **稅收端 (Tax — 富人稅)**：
    * 平滑凹函數稅率：
      $$\text{Tax}(\%) = -2 + 3 \times \sqrt{\text{VIP} - 4}$$
@@ -87,30 +88,38 @@ CasinOYS V6.5 已徹底捨棄 Discord 機器人的框架束縛（舊版檔案封
    * **階梯救濟金額（定案）**：維持現行 `economy.py` 設計 `tiers = [(1, 10000), (2, 20000), (3, 30000)]`，即 VIP 1 拿 $\$10,000$、VIP 2 拿 $\$20,000$、VIP 3 拿 $\$30,000$。
 
 ### 4.2 每日簽到、RNG 老虎機與活期階梯息 (`economy.py`)
-1. **基礎日薪 (`base_amount`)**：
-   * 連勝 Day 1–6：$\$10,000$
-   * 連勝滿 7 天起（$\text{streak} \ge 7$）：翻倍為 $\$20,000$
+1. **方案 C：央行逆週期動態日薪 (`daily_base`)**：
+   * **正常水位基準 ($B_{\text{norm}}$)**：
+     $$B_{\text{norm}} = S \times \left(10,000 + 2,600 \times (\text{VIP} - 1)^{1.15}\right)$$
+     （連勝 Day 1–6 時 $S = 1$、連勝滿 7 天起 $S = 2$；取百位數四捨五入。）
+   * **逆週期調節係數 $K(R)$**：
+     $$R = \frac{\text{bank} + \text{pending\_bets}}{12,500 \times \text{VIP}^2}, \qquad K(R) = 0.60 + \frac{0.80}{1 + e^{1.25 \times (R - 1.0)}}$$
+     （計入未結算注單防堵押球偽裝破產；剛破產 $R=0 \to 1.22\times$、健康水位 $R=1 \to 1.00\times$、囤幣巨鯨 $R \ge 4 \to 0.62\times$ 趨近 $0.60\times$ 底線。）
+   * 最終基礎日薪：`daily_base = round(B_norm * K(R) / 100) * 100`。
 2. **RNG 老虎機預設機率與倍率 (`DEFAULT_TALENTS`)**：
    * `normal` ($50.0\%$)：$0.9\times \sim 1.1\times$
    * `lucky` ($25.0\%$)：$1.5\times \sim 2.0\times$
    * `unlucky` ($15.0\%$)：$0.4\times \sim 0.7\times$
    * `jackpot` ($1.0\%$)：固定 $20.0\times$
-   * `redraw` ($9.0\%$)：重抽（最多連續重抽 3 次，第 4 次強制 `redraw = 0.0` 給果）
+   * `redraw` ($9.0\%$)：重抽（最多連續重抽 3 次，第 4 次強制將 `redraw` 機率全數併入 `jackpot` 並將 `redraw` 歸零）
 3. **單點天賦微調**：
-   * 進攻 (Attack)：目標 $+1\%$，`redraw` $-1\%$；退守 (Defend)：目標 $-2\%$，`redraw` $+2\%$。
-   * 除 `jackpot` 外，其餘屬性物理底線皆為 $5\%$；`jackpot` 上限 $5\%$；`redraw` 上限 $15\%$。
-4. **活期階梯息（按 `bank` 分層累加計算）**：
-   * **Tier A**（$0$ 至 $\text{base\_amount} \times \text{VIP} \times 3$）：$5\%$
-   * **Tier B**（超過 Tier A 之後的 $\text{base\_amount} \times \text{VIP} \times 5$，即累計至 $8$ 倍）：$3\%$
-   * **Tier C**（超過 Tier A + Tier B 的所有餘額）：$1\%$
-   * **斷連勝懲罰**：一旦斷連勝，`base_amount` 從 $\$20,000$ 砍半回 $\$10,000$，Tier A 與 Tier B 的高息區間隨之自動砍半，多餘存款自然擠壓至 $1\%$ 低保區。
+   * 進攻 (Attack)：目標 $+1.5\%$，`redraw` $-1.5\%$；退守 (Defend)：目標 $-2.0\%$，`redraw` $+2.0\%$。
+   * 除 `jackpot`（範圍 $1\% \sim 5\%$）外，其餘屬性（`normal`, `lucky`, `unlucky`, `redraw`）必須**嚴格大於 $5\%$**（$\le 5.0\%$ 攔截）；`redraw` 上限 $15\%$。
+4. **活期階梯息（以 $B_{\text{norm}}$ 為錨點 + 反囤幣封頂）**：
+   * **Tier A**（前 $3 \times B_{\text{norm}}$）：$5\%$
+   * **Tier B**（接續 $5 \times B_{\text{norm}}$，累計至 $8\times$）：$3\%$
+   * **Tier C**（接續 $12 \times B_{\text{norm}}$，累計至 $20\times$）：$1\%$
+   * **囤幣封頂**：超過 $20 \times B_{\text{norm}}$ 的超額存款**不計息 ($0\%$)**。
+   * **斷連勝懲罰**：一旦斷連勝，$B_{\text{norm}}$ 與三層高息/計息上限同步砍半。
 
 ### 4.3 盤口、盲盒與血月狂熱 (Betting & Blood Moon)
 1. **盤口防套利與 Formula A2**：
-   * 嚴格阻擋同一賽事雙邊下注（攔截回傳 403）；支援 8 大聯賽/盃賽篩選與 Formula A2 賠率計算。
+   * 嚴格阻擋同一賽事雙邊下注（攔截回傳 403）；允許同方向手動加注，但禁止對核動力盲盒場次手動加注（回傳 403）。
+   * 開賽時間一到即鎖盤（`commence_time <= now_ts` 不可下注與抽盲盒）；支援 8 大聯賽/盃賽篩選與 Formula A2 賠率計算。
 2. **盲盒核動力保底 (Mystery Box)**：
-   * 售價動態死鎖：$\$2,500 \times \text{VIP}$；每日物理限購：$\text{VIP} \times 2$ 次。
-   * 核動力倍率：$\text{Multiplier} = 1.5 + 3.5 \times (1 - \sqrt{r})$。非血月期間可與 P08 道具相乘疊加；血月狀態下保底強制拉升至 $3.0\times$。
+   * VIP 5 起開放（VIP 1–4 禁購）；每日物理限購 `min(5, VIP - 4)` 次（VIP 5 限 1 次、VIP 9+ 封頂 5 次），每日 **07:00 HKT** 自動重置。
+   * 售價動態死鎖：未滿 7 天連勝 $\$5,000 \times \text{VIP}$；滿 7 天連勝 $\$10,000 \times \text{VIP}$。
+   * 核動力倍率：平時 $1.5 + 3.5 \times (1 - \sqrt{r})$（$1.5\times \sim 5.0\times$）；血月 $3.0 + 4.0 \times (1 - \sqrt{r})$（$3.0\times \sim 7.0\times$），再乘上 Formula A2（非血月期間可疊加 P08 $\times 1.5$）。
 3. **終局通縮戰役 —— 血月狂熱 (The Blood Moon Fever)**：
    * **自然點火條件**：國庫累積稅金達標 $\text{Threshold} = \min(500,000,\ 10,000 \times \text{FeverCount}^2)$ **且當日賽事 $\ge 5$ 場**。點火時物理燃燒門檻金額並將 `fever_count + 1`。
    * **道具點火 (P02)**：設定 `force_blood_moon_next_day = True`，於隔日 07:00 HKT 強制啟動 24h 血月，**不燃燒國庫且不增加 `fever_count`**。
@@ -120,10 +129,10 @@ CasinOYS V6.5 已徹底捨棄 Discord 機器人的框架束縛（舊版檔案封
        $$\text{Odds}_{\text{All-in}} = 1.0 + (\text{base\_a2} - 1.0) \times 2.20$$
        （淨利倍率 $2.2$ 倍；血月期間全面禁用 P08 道具）。
      * 盲盒保底強制拉升至 $3.0\times$。
-     * 敗者由系統憑空印鈔退水 $10\%$。
+     * 敗者由系統憑空印鈔退水 $20\%$。
      * 前端大廳 UI 強制進入深紅發光模式。
 
 ### 4.4 雙預言機結算與災難復原
 * **預言機分離**：The Odds API 專責高頻開盤；API-Football 專責 07:00 HKT 結算，強制讀取 `score.fulltime`（常規 90 分鐘 + 傷停補時）。
-* **災難倒帶協議 (`/internal/revert`)**：遇預言機投毒時，透過追加 `revert_win` 負項交易無損沖銷錯誤派彩，嚴禁 `DELETE`。
+* **災難倒帶協議 (`/internal/revert`)**：遇預言機投毒時，對未沖銷淨額追加負項沖銷交易（涵蓋 `bet_win` / `revert_win`、`blood_moon_rebate` / `revert_rebate`、`parasite_leech_gain` / `revert_leech` 與國庫 `tax_collection` / `revert_tax`），達成 100% 冪等無損倒帶，嚴禁 `DELETE`。
 * **道具系統詳情**：完整 10 種道具規格與 5 格戰術腰帶規則，請參閱 `@docs/PROPS_SPEC.md`。

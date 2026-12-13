@@ -3,10 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 from typing import Optional
 import asyncio
+import math
 import random
 from datetime import datetime, timezone, timedelta
 
-from backend.utils.dependencies import get_current_user, supabase, UAT_MOCK_UUID
+from backend.utils.dependencies import get_current_user, is_production, supabase, UAT_MOCK_UUID
 from backend.utils.ledger import record_transaction, TREASURY_UUID, is_blood_moon_active
 from backend.routers.props import (
     DEFAULT_ACTIVE_BUFFS,
@@ -14,7 +15,9 @@ from backend.routers.props import (
     MAX_INVENTORY_SIZE,
     HKT,
     cleanup_expired_p10_items,
+    compute_b_norm,
     format_inventory_for_client,
+    get_daily_0700_anchor_hkt_str,
     get_user_occupied_slots_count,
     get_weekly_reset_anchor_utc,
     process_matured_vaults,
@@ -42,13 +45,55 @@ class AllocateTalentRequest(BaseModel):
 class DailySupplyRequest(BaseModel):
     reward_choice: str = "draw_prop"  # 'draw_prop' 或 'prop_point'
 
+def calculate_daily_base_and_interest(
+    vip: int,
+    streak: int,
+    bank: int,
+    pending_bets_total: int = 0,
+) -> dict:
+    """
+    方案 C：央行逆週期動態日薪 + 以 B_norm 為錨點之反囤幣封頂活期階梯息。
+    """
+    safe_vip = max(1, int(vip or 1))
+    b_norm = compute_b_norm(safe_vip, streak)
+
+    # 財富比 R = (銀行存款 + 未結算注單本金) / 下一級升級費 (防堵押球偽裝破產)
+    upgrade_cost = 12500.0 * (safe_vip ** 2)
+    effective_wealth = max(0, int(bank or 0)) + max(0, int(pending_bets_total or 0))
+    wealth_ratio = effective_wealth / upgrade_cost
+
+    # 平滑 Sigmoid 逆週期係數 K(R): 破產 R=0 -> ~1.22x, 正常 R=1 -> 1.00x, 囤幣巨鯨 R>=4 -> ~0.62x (底線 0.60x)
+    exponent = min(50.0, max(-50.0, 1.25 * (wealth_ratio - 1.0)))
+    k_factor = 0.60 + 0.80 / (1.0 + math.exp(exponent))
+    daily_base = int(round((b_norm * k_factor) / 100.0) * 100)
+
+    # 配套活期階梯息（錨定 B_norm，超過 20 * B_norm 反囤幣封頂 0%）
+    tier_a_limit = 3 * b_norm
+    tier_b_limit = 5 * b_norm
+    tier_c_limit = 12 * b_norm
+
+    safe_bank = max(0, int(bank or 0))
+    tier_a_amt = min(safe_bank, tier_a_limit)
+    tier_b_amt = min(max(0, safe_bank - tier_a_limit), tier_b_limit)
+    tier_c_amt = min(max(0, safe_bank - tier_a_limit - tier_b_limit), tier_c_limit)
+
+    interest = int(tier_a_amt * 0.05 + tier_b_amt * 0.03 + tier_c_amt * 0.01)
+
+    return {
+        "b_norm": b_norm,
+        "daily_base": daily_base,
+        "counter_cyclical_factor": round(k_factor, 2),
+        "wealth_ratio": round(wealth_ratio, 2),
+        "interest": interest,
+    }
+
 async def trigger_trickle_down(sponsor_uuid: str):
     try:
         tiers = [(1, 10000), (2, 20000), (3, 30000)]
         for vip_lvl, subsidy in tiers:
             res = (
                 supabase.table("Users")
-                .select("app_uuid")
+                .select("app_uuid, active_buffs")
                 .eq("daily_lvl", vip_lvl)
                 .neq("user_id", TREASURY_UUID)
                 .execute()
@@ -58,7 +103,13 @@ async def trigger_trickle_down(sponsor_uuid: str):
                 if index % 10 == 0:
                     await asyncio.sleep(0.05)
                 target_app_uuid = u.get("app_uuid")
-                if target_app_uuid and target_app_uuid != TREASURY_UUID:
+                u_buffs = u.get("active_buffs") or {}
+                if (
+                    target_app_uuid
+                    and target_app_uuid != TREASURY_UUID
+                    and target_app_uuid != UAT_MOCK_UUID
+                    and not bool(u_buffs.get("is_admin"))
+                ):
                     record_transaction(
                         app_uuid=target_app_uuid,
                         tx_type="trickle_down_subsidy",
@@ -121,7 +172,7 @@ async def get_economy_overview(user = Depends(get_current_user)):
 
     lb_resp = (
         supabase.table("Users")
-        .select("username, daily_lvl, bank, current_streak, app_uuid")
+        .select("username, daily_lvl, bank, current_streak, app_uuid, active_buffs")
         .neq("user_id", TREASURY_UUID)
         .not_.is_("app_uuid", "null")
         .order("bank", desc=True)
@@ -131,15 +182,18 @@ async def get_economy_overview(user = Depends(get_current_user)):
 
     positive_bet_players_count = 0
     leaderboard = []
-    for idx, row in enumerate(lb_raw):
+    for row in lb_raw:
         uid = row.get("app_uuid")
+        row_buffs = row.get("active_buffs") or {}
+        if uid == UAT_MOCK_UUID or bool(row_buffs.get("is_admin")):
+            continue
         uvip = max(1, int(row.get("daily_lvl") or 1))
         ubet_net = betting_net_by_user.get(uid, 0)
         if ubet_net > 0:
             positive_bet_players_count += 1
         w_score = round(ubet_net / (uvip ** 2), 2)
         leaderboard.append({
-            "rank": idx + 1,
+            "rank": len(leaderboard) + 1,
             "username": row.get("username") or f"Agent-{str(uid)[:4]}",
             "vip": uvip,
             "bank": int(row.get("bank") or 0),
@@ -163,6 +217,12 @@ async def get_economy_overview(user = Depends(get_current_user)):
     talents = {k: float(raw_talents.get(k, DEFAULT_TALENTS[k])) for k in DEFAULT_TALENTS}
     my_bet_net = betting_net_by_user.get(app_uuid, 0)
     is_admin = (app_uuid == UAT_MOCK_UUID) or bool(active_buffs.get("is_admin"))
+    current_reset_day = get_daily_0700_anchor_hkt_str()
+    effective_mystery_count = (
+        int(u_data.get("daily_mystery_count") or 0)
+        if active_buffs.get("mystery_reset_day") == current_reset_day
+        else 0
+    )
 
     return {
         "user": {
@@ -174,7 +234,7 @@ async def get_economy_overview(user = Depends(get_current_user)):
             "streak": int(u_data.get("current_streak") or 0),
             "last_claim": u_data.get("last_claim"),
             "last_supply_claim": active_buffs.get("last_supply_claim"),
-            "daily_mystery_count": int(u_data.get("daily_mystery_count") or 0),
+            "daily_mystery_count": effective_mystery_count,
             "talent_points": int(u_data.get("talent_points") or 0),
             "prop_points": int(u_data.get("prop_points") or 0),
             "rng_talents": talents,
@@ -372,7 +432,23 @@ async def daily_claim(
     else:
         current_streak = 1
 
-    base_amount = 20000 if current_streak >= 7 else 10000
+    current_vip = max(1, int(user_data.get("daily_lvl") or 1))
+    bank = int(user_data.get("bank") or 0)
+
+    pending_bets_resp = (
+        supabase.table("Bets")
+        .select("amount")
+        .eq("app_uuid", app_uuid)
+        .eq("status", 0)
+        .execute()
+    )
+    pending_bets_rows = getattr(pending_bets_resp, "data", []) if pending_bets_resp else []
+    pending_bets_total = sum(int(b.get("amount") or 0) for b in pending_bets_rows)
+
+    calc = calculate_daily_base_and_interest(current_vip, current_streak, bank, pending_bets_total)
+    base_amount = calc["daily_base"]
+    interest = calc["interest"]
+    k_factor = calc["counter_cyclical_factor"]
 
     raw_talents = user_data.get("rng_talents") or DEFAULT_TALENTS
     talents = {k: float(raw_talents.get(k, DEFAULT_TALENTS[k])) for k in DEFAULT_TALENTS}
@@ -382,6 +458,7 @@ async def daily_claim(
 
     for attempt in range(4):
         if attempt == 3:
+            talents["jackpot"] = round(talents["jackpot"] + talents["redraw"], 2)
             talents["redraw"] = 0.0
 
         keys = list(talents.keys())
@@ -401,33 +478,7 @@ async def daily_claim(
             break
 
     daily_reward = int(base_amount * multiplier)
-
-    current_vip = int(user_data.get("daily_lvl") or 1)
-    bank = int(user_data.get("bank") or 0)
-
-    tier_a_limit = base_amount * current_vip * 3
-    tier_b_limit = base_amount * current_vip * 5
-
-    interest = 0
-    if bank > 0:
-        if bank <= tier_a_limit:
-            interest += bank * 0.05
-        elif bank <= tier_a_limit + tier_b_limit:
-            interest += tier_a_limit * 0.05
-            interest += (bank - tier_a_limit) * 0.03
-        else:
-            interest += tier_a_limit * 0.05
-            interest += tier_b_limit * 0.03
-            interest += (bank - tier_a_limit - tier_b_limit) * 0.01
-
-    interest = int(interest)
     total_payout = daily_reward + interest
-
-    supabase.table("Users").update({
-        "last_claim": today_str,
-        "current_streak": current_streak,
-        "daily_mystery_count": 0,
-    }).eq("app_uuid", app_uuid).execute()
 
     ledger_res = record_transaction(
         app_uuid=app_uuid,
@@ -438,18 +489,27 @@ async def daily_claim(
     if not ledger_res["success"]:
         raise HTTPException(status_code=500, detail="每日簽到入帳失敗。")
 
-    if current_vip >= 5:
+    supabase.table("Users").update({
+        "last_claim": today_str,
+        "current_streak": current_streak,
+    }).eq("app_uuid", app_uuid).execute()
+
+    is_admin_caller = (app_uuid == UAT_MOCK_UUID) or bool((user_data.get("active_buffs") or {}).get("is_admin"))
+    should_trickle = (current_vip >= 5) and not (is_production() and is_admin_caller)
+    if should_trickle:
         background_tasks.add_task(trigger_trickle_down, app_uuid)
 
     return {
         "message": "每日資金簽到成功",
         "streak": current_streak,
+        "base_amount": base_amount,
+        "counter_cyclical_factor": k_factor,
         "rng_result": final_choice,
         "multiplier": round(multiplier, 2),
         "daily_reward": daily_reward,
         "interest_earned": interest,
         "new_bank": ledger_res["new_bank"],
-        "trickle_down_triggered": current_vip >= 5,
+        "trickle_down_triggered": should_trickle,
     }
 
 @router.post("/daily_supply")

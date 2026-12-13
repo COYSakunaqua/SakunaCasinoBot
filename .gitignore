@@ -1,5 +1,6 @@
 # Security
 .env
+backups/
 
 # Python Cache
 __pycache__/
@@ -17,3 +18,5 @@ venv/
 env/
 .env.local
 node_modules
+.next/
+tsconfig.tsbuildinfo

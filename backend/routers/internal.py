@@ -12,7 +12,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel
 
-from backend.utils.dependencies import get_current_user, supabase, UAT_MOCK_UUID
+from backend.utils.dependencies import get_current_user, is_production, supabase, UAT_MOCK_UUID
 from backend.utils.ledger import (
     TREASURY_UUID,
     calculate_tax_rate,
@@ -35,7 +35,12 @@ from backend.routers.props import (
 router = APIRouter(prefix="/internal", tags=["Internal Tasks & Oracles"])
 
 HKT = timezone(timedelta(hours=8))
-CRON_SECRET = os.getenv("CRON_SECRET", "CasinoYS-Secure-Cron-2026")
+DEFAULT_CRON_SECRET = "CasinoYS-Secure-Cron-2026"
+CRON_SECRET = os.getenv("CRON_SECRET") or DEFAULT_CRON_SECRET
+if is_production() and CRON_SECRET == DEFAULT_CRON_SECRET:
+    raise RuntimeError(
+        "Security Error: CRON_SECRET must be set to a non-default value when ENV=production."
+    )
 
 ODDS_API_KEY = os.getenv("ODDS_API_KEY", "")
 API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "")
@@ -63,6 +68,14 @@ DEFAULT_TALENTS = {
 
 BETTING_ONLY_INCOME_TYPES = {"bet_win"}
 BETTING_ONLY_OUTCOME_TYPES = {"bet_place", "mystery_box", "revert_win"}
+
+PRODUCTION_ALLOWED_ADMIN_ACTIONS = {
+    "REVERT_EVENT",
+    "RESPEC_ALL",
+    "FETCH_LIVE_MATCHES",
+    "TOGGLE_BLOOD_MOON",
+    "FORCE_SETTLE_EVENT",
+}
 
 class RevertRequest(BaseModel):
     event_id: Union[int, str]
@@ -130,6 +143,7 @@ async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
     bets_data = getattr(bets_resp, "data", []) if bets_resp else []
 
     treasury_tax_collected = 0
+    settled_count = 0
     for index, bet in enumerate(bets_data):
         if index % 10 == 0:
             await asyncio.sleep(0.05)
@@ -139,6 +153,18 @@ async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
         bet_amount = int(bet["amount"])
         locked_odds = float(bet.get("locked_odds") or 1.0)
         is_win = (bet["choice"] == win_choice)
+
+        target_bet_status = 1 if is_win else -1
+        upd = (
+            supabase.table("Bets")
+            .update({"status": target_bet_status})
+            .eq("bet_id", bet_id)
+            .eq("status", 0)
+            .execute()
+        )
+        if not getattr(upd, "data", None):
+            continue
+        settled_count += 1
 
         user_resp = (
             supabase.table("Users")
@@ -182,7 +208,6 @@ async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
                 treasury_tax_collected += tax_amount
 
             final_payout = remaining_payout - tax_amount
-            supabase.table("Bets").update({"status": 1}).eq("bet_id", bet_id).execute()
             if final_payout > 0:
                 record_transaction(
                     app_uuid=app_uuid,
@@ -192,7 +217,6 @@ async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
                     event_id=str(event_id),
                 )
         else:
-            supabase.table("Bets").update({"status": -1}).eq("bet_id", bet_id).execute()
             if is_fever_time:
                 rebate = int(bet_amount * 0.20)
                 if rebate > 0:
@@ -210,9 +234,10 @@ async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
             tx_type="tax_collection",
             amount=treasury_tax_collected,
             target_uuid="SYSTEM_TAX",
+            event_id=str(event_id),
         )
 
-    return len(bets_data)
+    return settled_count
 
 async def discard_all_expired_p10_spy_glasses():
     try:
@@ -286,6 +311,8 @@ async def process_weekly_championship_rewards(force_current_week: bool = False):
         qualified = []
         for u in all_users:
             uid = u.get("app_uuid")
+            if uid == UAT_MOCK_UUID or bool((u.get("active_buffs") or {}).get("is_admin")):
+                continue
             b_net = betting_net_by_user.get(uid, 0)
             if b_net > 0:
                 uvip = max(1, int(u.get("daily_lvl") or 1))
@@ -546,6 +573,7 @@ async def run_settlement_engine():
     try:
         await process_matured_vaults()
         await discard_all_expired_p10_spy_glasses()
+        supabase.table("Users").update({"daily_mystery_count": 0}).neq("user_id", TREASURY_UUID).execute()
 
         now_utc = datetime.now(timezone.utc)
         now_hkt = datetime.now(HKT)
@@ -600,8 +628,12 @@ async def run_settlement_engine():
             treasury_data = getattr(treasury_res, "data", None) if treasury_res else None
             treasury_bank = int(treasury_data.get("bank") or 0) if treasury_data else 0
 
-            active_events_resp = supabase.table("Events").select("event_id").eq("status", 0).execute()
-            today_matches_count = len(getattr(active_events_resp, "data", []) if active_events_resp else [])
+            active_events_resp = supabase.table("Events").select("event_id, commence_time").eq("status", 0).execute()
+            active_events = getattr(active_events_resp, "data", []) if active_events_resp else []
+            today_matches_count = sum(
+                1 for e in active_events
+                if e.get("commence_time") is None or int(e["commence_time"]) > now_ts
+            )
             fever_threshold = min(500000, 10000 * (fever_count ** 2))
 
             if (treasury_bank >= fever_threshold) and (today_matches_count >= 5):
@@ -627,31 +659,55 @@ async def _execute_revert_by_event_id(target_event_id: int) -> dict:
         supabase.table("Transactions")
         .select("*")
         .eq("event_id", event_str)
-        .in_("tx_type", ["bet_win", "blood_moon_rebate", "parasite_leech_gain"])
+        .in_("tx_type", [
+            "bet_win",
+            "blood_moon_rebate",
+            "parasite_leech_gain",
+            "tax_collection",
+            "revert_win",
+            "revert_rebate",
+            "revert_leech",
+            "revert_tax",
+        ])
         .execute()
     )
     tx_list = getattr(tx_resp, "data", []) if tx_resp else []
 
+    canonical_map = {
+        "bet_win": ("bet_win", "revert_win"),
+        "revert_win": ("bet_win", "revert_win"),
+        "blood_moon_rebate": ("blood_moon_rebate", "revert_rebate"),
+        "revert_rebate": ("blood_moon_rebate", "revert_rebate"),
+        "parasite_leech_gain": ("parasite_leech_gain", "revert_leech"),
+        "revert_leech": ("parasite_leech_gain", "revert_leech"),
+        "tax_collection": ("tax_collection", "revert_tax"),
+        "revert_tax": ("tax_collection", "revert_tax"),
+    }
+
+    net_by_key = {}
+    revert_type_by_base = {}
+    for tx in tx_list:
+        uid = tx.get("app_uuid")
+        ttype = tx.get("tx_type")
+        if not uid or ttype not in canonical_map:
+            continue
+        base_type, revert_type = canonical_map[ttype]
+        key = (uid, base_type)
+        net_by_key[key] = net_by_key.get(key, 0) + int(tx.get("amount") or 0)
+        revert_type_by_base[base_type] = revert_type
+
     reverted_count = 0
-    for index, tx in enumerate(tx_list):
+    for index, ((uid, base_type), net_amt) in enumerate(net_by_key.items()):
         if index % 10 == 0:
             await asyncio.sleep(0.05)
 
-        original_amount = int(tx.get("amount") or 0)
-        if original_amount <= 0:
+        if net_amt <= 0:
             continue
 
-        revert_map = {
-            "bet_win": "revert_win",
-            "blood_moon_rebate": "revert_rebate",
-            "parasite_leech_gain": "revert_leech",
-        }
-        revert_type = revert_map.get(tx["tx_type"], "revert_tx")
-
         res = record_transaction(
-            app_uuid=tx["app_uuid"],
-            tx_type=revert_type,
-            amount=-original_amount,
+            app_uuid=uid,
+            tx_type=revert_type_by_base[base_type],
+            amount=-net_amt,
             target_uuid="SYSTEM_REVERT",
             event_id=event_str,
         )
@@ -783,6 +839,12 @@ async def execute_mastermind_admin_action(
 
     act = req.action.upper().strip()
     payload = req.payload or {}
+
+    if is_production() and act not in PRODUCTION_ALLOWED_ADMIN_ACTIONS:
+        raise HTTPException(
+            status_code=403,
+            detail=f"指令 {act} 在 Production 環境下已強制禁用。",
+        )
 
     # 1. 退水 / 賽事結算無損倒帶 (Revert / Refund Event)
     if act == "REVERT_EVENT":

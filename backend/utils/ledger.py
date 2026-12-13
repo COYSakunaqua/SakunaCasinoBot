@@ -1,4 +1,5 @@
 import math
+import time
 from datetime import datetime, timezone, timedelta
 from backend.utils.dependencies import supabase
 
@@ -68,8 +69,9 @@ def record_transaction(
 
 def check_and_ignite_blood_moon() -> dict:
     """
-    血月狂熱點火引擎 (Blood Moon Ignition)
-    由每日結算引擎呼叫。檢查國庫 M0 是否突破閥值。
+    血月狂熱點火引擎 (Blood Moon Ignition - Legacy Helper)
+    註：每日 07:00 HKT 主排程已統一由 backend/routers/internal.py 的 run_settlement_engine() 負責執行。
+    檢查國庫 M0 是否突破閥值且未開賽盤口 >= 5 場。
     """
     # 1. 取得當前系統狀態與 FeverCount (使用 maybe_single 防禦 500)
     state_res = supabase.table("System_State").select("*").eq("id", 1).maybe_single().execute()
@@ -97,11 +99,18 @@ def check_and_ignite_blood_moon() -> dict:
     else:
         treasury_m0 = int(treasury_data.get("bank") or 0)
 
-    # 3. 計算點火閥值: min(500000, 10000 * FeverCount^2)
+    # 3. 計算點火閥值: min(500000, 10000 * FeverCount^2) 與未開賽盤口數量 (>= 5 場)
     ignition_threshold = min(500000, 10000 * (fever_count ** 2))
+    now_ts = int(time.time())
+    active_events_resp = supabase.table("Events").select("event_id, commence_time").eq("status", 0).execute()
+    active_events = getattr(active_events_resp, "data", []) if active_events_resp else []
+    today_matches_count = sum(
+        1 for e in active_events
+        if e.get("commence_time") is None or int(e["commence_time"]) > now_ts
+    )
 
-    # 4. 判定是否引爆 (需當前非血月狀態且國庫達標)
-    if not is_blood_moon_active() and treasury_m0 >= ignition_threshold and ignition_threshold > 0:
+    # 4. 判定是否引爆 (需當前非血月狀態、未開賽 >= 5 場且國庫達標)
+    if not is_blood_moon_active() and today_matches_count >= 5 and treasury_m0 >= ignition_threshold and ignition_threshold > 0:
         # 物理燃燒國庫資金 (Burn 閥值金額)
         record_transaction(
             app_uuid=TREASURY_UUID,

@@ -22,7 +22,8 @@ const LS_USERNAME_KEY = 'casinoys_v65_callsign';
 
 const api = axios.create({
   baseURL: API_BASE,
-  timeout: 12000,
+  // 涵蓋 Render Free Tier 冷啟動 (~50 秒) 與 8 大聯賽預言機抓取
+  timeout: 65000,
 });
 
 interface CasinoStore {
@@ -64,7 +65,6 @@ interface CasinoStore {
   closeSpyModal: () => void;
   restoreSession: () => Promise<void>;
   logoutSession: () => void;
-  devBypassAuth: (customToken?: string) => Promise<void>;
 
   fetchAllData: () => Promise<boolean>;
   bindAccount: (code: string, username: string, pin: string) => Promise<any>;
@@ -191,10 +191,6 @@ export const useStore = create<CasinoStore>((set, get) => {
         currentView: 'AUTH',
       });
       showToast('已登出帳號。', 'info');
-    },
-
-    devBypassAuth: async () => {
-      await get().loginWithPin('9999');
     },
 
     fetchAllData: async () => {

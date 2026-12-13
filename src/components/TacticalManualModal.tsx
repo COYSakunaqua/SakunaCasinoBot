@@ -8,7 +8,7 @@ const STATIC_PROPS_CODEX = [
   {
     code: 'P01',
     name: 'Parasite Contract (寄生抽成契約)',
-    bounds: '2% ~ 10% (Base 5%)',
+    bounds: '2% ~ 9% (Base 5%)',
     wkr: '奪取指定玩家未來 24h 下注贏單總派彩的 20% (扣稅前吸血，佔用 1 格槽位)',
     grt: '奪取指定玩家未來 24h 下注贏單總派彩的 40% (扣稅前吸血，佔用 1 格槽位)',
   },
@@ -22,56 +22,56 @@ const STATIC_PROPS_CODEX = [
   {
     code: 'P03',
     name: 'Tome of Talent (天賦之書)',
-    bounds: '4% ~ 15% (Base 8%)',
+    bounds: '4% ~ 14% (Base 8%)',
     wkr: '立即獲得 +1 點 RNG 天賦點數 (TP)',
     grt: '立即獲得 +2 點 RNG 天賦點數 (TP)',
   },
   {
     code: 'P04',
     name: 'Time Capsule (時間複利膠囊)',
-    bounds: '2% ~ 10% (Base 5%)',
-    wkr: '自選：立即領取當前存款 2% / 24h 後結算 4% / 48h 後結算 8% (佔用 1 格槽位)',
-    grt: '自選：立即領取當前存款 2% / 12h 後結算 4% / 24h 後結算 8% (佔用 1 格槽位)',
+    bounds: '3% ~ 12% (Base 7%)',
+    wkr: '自選：立即領取當前存款 2% / 24h 後結算 4% / 48h 後結算 8% (計息本金上限 20×B_norm，佔用 1 格槽位)',
+    grt: '自選：立即領取當前存款 2% / 12h 後結算 4% / 24h 後結算 8% (計息本金上限 20×B_norm，佔用 1 格槽位)',
   },
   {
     code: 'P05',
     name: 'Treasury Heist (國庫劫掠令)',
-    bounds: '5% ~ 20% (Base 12%)',
+    bounds: '4% ~ 15% (Base 9%)',
     wkr: '自選：立即偷取國庫 5% / 24h 後偷 10% / 48h 後偷 15% (佔用 1 格槽位)',
     grt: '自選：立即偷取國庫 10% / 24h 後偷 15% / 48h 後偷 20% (佔用 1 格槽位)',
   },
   {
     code: 'P06',
     name: 'VIP Discount Coupon (階級折價券)',
-    bounds: '5% ~ 22% (Base 13%)',
+    bounds: '3% ~ 11% (Base 6%)',
     wkr: '下次 VIP 升級費減免 8% (VIP<=10) / 4% (VIP>10)，無上限疊加',
     grt: '下次 VIP 升級費減免 16% (VIP<=10) / 8% (VIP>10)，無上限疊加',
   },
   {
     code: 'P07',
     name: 'Dynamic Relic (連勝火種 / 增殖箱)',
-    bounds: '5% ~ 20% (Base 11%)',
+    bounds: '6% ~ 22% (Base 14%)',
     wkr: '未滿 7 天連勝：立即將連勝拉滿至 7 天！｜已滿 7 天：隨機抽 1 個 Weaker 道具',
     grt: '未滿 7 天連勝：立即將連勝拉滿至 7 天！｜已滿 7 天：隨機抽 1 個 Greater 道具',
   },
   {
     code: 'P08',
     name: 'Odds Amplifier x1.5 (單場賠率增幅卡)',
-    bounds: '5% ~ 25% (Base 15%)',
+    bounds: '3% ~ 11% (Base 6%)',
     wkr: '隨機單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月期間禁用)',
     grt: '自選單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月期間禁用)',
   },
   {
     code: 'P09',
     name: 'Tax Shield (免稅金牌)',
-    bounds: '5% ~ 25% (Base 15%)',
+    bounds: '8% ~ 28% (Base 20%)',
     wkr: '未來 24 小時內所有贏單派彩 0% 免稅 (生效期間佔用 1 格槽位)',
     grt: '未來 48 小時內所有贏單派彩 0% 免稅 (生效期間佔用 1 格槽位)',
   },
   {
     code: 'P10',
     name: 'Spy Glass (情報窺探鏡)',
-    bounds: '8% ~ 30% (Base 15%)',
+    bounds: '12% ~ 34% (Base 24%)',
     wkr: '鎖定 1 名玩家持續即時監看其未結算注單，佔用槽位並於隔日 07:00 HKT 自動銷毀',
     grt: '鎖定最多 2 名玩家持續即時監看其未結算注單，佔用槽位並於隔日 07:00 HKT 自動銷毀',
   },
@@ -137,10 +137,10 @@ export const TacticalManualModal: React.FC = () => {
                 &gt;&gt; 01. DAILY SYNC &amp; TIERED INTEREST
               </div>
               <p className="text-zinc-400">
-                • <strong>基礎日薪</strong>：平時 $10,000；連續簽到滿 <strong>7 天</strong> 翻倍為 <strong>$20,000</strong>，再乘上你的 RNG 天賦倍率 (Normal 0.9~1.1x / Lucky 1.5~2.0x / Unlucky 0.4~0.7x / Jackpot 20.0x)。
+                • <strong>方案 C 央行逆週期動態日薪</strong>：隨 VIP 階級平滑成長（連勝滿 <strong>7 天</strong>翻倍），並依「個人總資產（含未結算注單）／下一級升級費」自動調節（破產救濟最高 1.22x、囤幣巨鯨遞減至 0.60x）；再乘上 RNG 倍率 (Normal 0.9~1.1x / Lucky 1.5~2.0x / Unlucky 0.4~0.7x / Jackpot 20.0x；連續重抽 3 次後，第 4 次將 <code>redraw</code> 機率全數併入 <code>jackpot</code>！)。
               </p>
               <p className="text-zinc-400">
-                • <strong>階梯活期息</strong>：簽到時自動結算存款利息 (5% &rarr; 3% &rarr; 1%)。VIP 5+ 簽到時會自動觸發涓滴效應補助 VIP 1~3 玩家。
+                • <strong>階梯活期息（反囤幣封頂）</strong>：簽到時自動以 <code>B_norm</code> 錨定分段計息（前 3× 享 5% &rarr; 接續 5× 享 3% &rarr; 接續 12× 享 1%，超過 <code>20× B_norm</code> 封頂 0% 不計息）。VIP 5+ 簽到時會自動觸發涓滴效應補助 VIP 1~3 玩家。
               </p>
               <p className="text-zinc-400">
                 • <strong>每日二選一與硬核 5 格法則</strong>：簽到可選「抽 1 個道具」或「+1 道具點 (PP)」。注意：<strong>現有道具 + 生效中的 P01/P04/P05/P09 + 監控至 07:00 HKT 的 P10 全部佔用這 5 格空間，且無法手動丟棄！</strong>滿 5 格時強制只能拿 +1 PP。
@@ -163,7 +163,7 @@ export const TacticalManualModal: React.FC = () => {
                 • <strong>配方 A2 強弱極端化賠率</strong>：<code>1 + 1.05 × (Raw - 1)^1.18</code>。壓縮無腦買超強熱門隊的蚊子肉，同時讓冷門弱隊賠率指數級飆升！僅計算常規 90 分鐘 (+傷停補時) 賽果。
               </p>
               <p className="text-zinc-400">
-                • <strong>防套利鐵律</strong>：同一場賽事你只能押注單一方向 (A、B 或 C)，嚴禁雙邊對沖。
+                • <strong>防套利與鎖盤鐵律</strong>：同一場賽事僅能押注單一方向（允許同方向手動加注，但<strong>禁止對核動力盲盒場次手動加注</strong>）；且<strong>開賽時間一到即鎖盤</strong>，無法再下注或抽盲盒。
               </p>
               <p className="text-zinc-400">
                 • <strong>富人稅與血月異象</strong>：VIP 1~4 免稅，VIP 5+ 贏單徵收 <code>-2 + 3 × sqrt(VIP - 4)%</code> 富人稅 (最高 10%)。<strong>血月期間：全服 0% 免稅、輸家退水 20%、All-in 享暴擊賠率加成！</strong>
@@ -172,7 +172,7 @@ export const TacticalManualModal: React.FC = () => {
                 &gt;&gt; 02. NUCLEAR MYSTERY SNIPER (VIP 5+)
               </div>
               <p className="text-zinc-400">
-                • <strong>限額與售價</strong>：僅對 VIP 5+ 開放，每日限購 <code>min(5, VIP - 4)</code> 次。售價為 $5,000 × VIP (連勝滿 7 天為 $10,000 × VIP)。隨機狙擊一場未下注賽事並賦予 <strong>1.5x ~ 5.0x</strong> 倍率 (血月保底 <strong>3.0x ~ 7.0x</strong>)，可疊加 P08 的 x1.5 強化！
+                • <strong>限額與售價</strong>：僅對 VIP 5+ 開放，每日限購 <code>min(5, VIP - 4)</code> 次（每日 <strong>07:00 HKT 自動重置</strong>）。售價為 $5,000 × VIP (連勝滿 7 天為 $10,000 × VIP)。隨機狙擊一場未下注賽事並賦予 <strong>1.5x ~ 5.0x</strong> 倍率 (血月保底 <strong>3.0x ~ 7.0x</strong>)，可疊加 P08 的 x1.5 強化！
               </p>
             </div>
           )}
@@ -192,7 +192,7 @@ export const TacticalManualModal: React.FC = () => {
                 &gt;&gt; 02. ARSENAL PROBABILITY TREE (PP)
               </div>
               <p className="text-zinc-400">
-                • 消耗 1 PP 可將任一道具機率 <strong>+1%</strong>，並將另一道具機率 <strong>-1%</strong> (維持總和 100% 守恆)。每次抽道具時，固定有 <strong>90% 機率為 Weaker 品質、10% 機率為 Greater 頂階品質</strong>。
+                • 消耗 1 PP 可將任一道具機率 <strong>+1%</strong>，並將另一道具機率 <strong>-1%</strong> (維持總和 100% 守恆)。每次抽道具時，固定有 <strong>85% 機率為 Weaker 品質、15% 機率為 Greater 頂階品質</strong>。
               </p>
             </div>
           )}
@@ -214,10 +214,10 @@ export const TacticalManualModal: React.FC = () => {
                     <span className="text-[9px] text-zinc-500">{p.bounds}</span>
                   </div>
                   <div className="text-cyan-300/90">
-                    <strong>[WKR 90%]</strong>: {p.wkr}
+                    <strong>[WKR 85%]</strong>: {p.wkr}
                   </div>
                   <div className="text-amber-300/90">
-                    <strong>[GRT 10%]</strong>: {p.grt}
+                    <strong>[GRT 15%]</strong>: {p.grt}
                   </div>
                 </div>
               ))}
