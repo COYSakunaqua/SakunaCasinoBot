@@ -16,6 +16,7 @@ from backend.routers.props import (
     HKT,
     cleanup_expired_p10_items,
     compute_b_norm,
+    compute_cycle_settled_betting_net,
     format_inventory_for_client,
     get_daily_0700_anchor_hkt_str,
     get_user_occupied_slots_count,
@@ -132,31 +133,21 @@ async def get_economy_overview(user = Depends(get_current_user)):
     raw_inv = list(u_data.get("inventory") or [])
     inventory = cleanup_expired_p10_items(app_uuid, raw_inv)
 
-    weekly_anchor_iso = get_weekly_reset_anchor_utc().isoformat()
+    weekly_anchor_dt = get_weekly_reset_anchor_utc()
+    weekly_anchor_iso = weekly_anchor_dt.isoformat()
     tx_resp = (
         supabase.table("Transactions")
         .select("app_uuid, amount, tx_type, created_at")
+        .eq("app_uuid", app_uuid)
         .gte("created_at", weekly_anchor_iso)
         .execute()
     )
-    all_weekly_tx = getattr(tx_resp, "data", []) if tx_resp else []
-
-    my_weekly_tx = [t for t in all_weekly_tx if t.get("app_uuid") == app_uuid]
+    my_weekly_tx = getattr(tx_resp, "data", []) if tx_resp else []
     total_income = sum(int(t["amount"]) for t in my_weekly_tx if int(t.get("amount") or 0) > 0)
     total_outcome = sum(abs(int(t["amount"])) for t in my_weekly_tx if int(t.get("amount") or 0) < 0)
     net_profit = total_income - total_outcome
 
-    betting_net_by_user = {}
-    for t in all_weekly_tx:
-        uid = t.get("app_uuid")
-        ttype = t.get("tx_type")
-        amt = int(t.get("amount") or 0)
-        if not uid:
-            continue
-        if ttype in BETTING_ONLY_INCOME_TYPES and amt > 0:
-            betting_net_by_user[uid] = betting_net_by_user.get(uid, 0) + amt
-        elif ttype in BETTING_ONLY_OUTCOME_TYPES and amt < 0:
-            betting_net_by_user[uid] = betting_net_by_user.get(uid, 0) + amt
+    betting_net_by_user = compute_cycle_settled_betting_net(weekly_anchor_dt, None)
 
     current_vip = max(1, int(u_data.get("daily_lvl") or 1))
     active_buffs = dict(u_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)

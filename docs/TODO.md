@@ -23,7 +23,7 @@
 
 ## 🟠 P1：Step 5 離線創世金鑰遷移 (Offline Migration)
 
-> 詳細執行步驟請參閱 `@docs/MIGRATION_RUNBOOK.md`。
+> 詳細執行步驟與部署檢查清單請參閱 `@docs/Migration & Deployment.md`。
 
 * **[x] 清除 Supabase UAT 測試帳號**
   * 說明：已完成全庫快照備份（`backups/pre_step5_snapshot_*.json`），保留 8 位舊 Discord 玩家的 `glory_points` 歷史資料與系統實體（`TREASURY`、`Mastermind`），清除 QA 階段產生的 6 筆測試帳號與 4 筆測試帳本紀錄，並重置 Rank 1 測試殘留的 `app_uuid`。
@@ -34,7 +34,7 @@
 
 ## 🟡 P2：Step 6 Production 雲端部署 (Deployment)
 
-> 詳細部署檢查清單請參閱 `@docs/MIGRATION_RUNBOOK.md`。
+> 詳細部署檢查清單請參閱 `@docs/Migration & Deployment.md`。
 
 * **[x] 後端部署至常駐容器 (Render Free Tier - Singapore)**
   * 說明：已透過 [Dockerfile](file:///c:/Users/okop6/SakunaBot/Dockerfile) 與 [render.yaml](file:///c:/Users/okop6/SakunaBot/render.yaml) 部署至 `https://casinoys-v65-backend.onrender.com`，設定 `ENV=production`、非預設值 `UAT_MASTER_PIN` / `CRON_SECRET`、`CORS_ORIGINS=https://casinoys.vercel.app` 與 Supabase / 預言機金鑰；實測 `/api/health` 回傳 `200`（`ACAO=https://casinoys.vercel.app`）、`DEV_UAT_TOKEN` 回傳 `401`、錯誤 `x-cron-secret` 回傳 `401`。

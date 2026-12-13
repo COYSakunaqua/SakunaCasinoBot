@@ -22,7 +22,8 @@ export const BankView: React.FC = () => {
     useProp,
   } = useStore();
 
-  const [selectedProp, setSelectedProp] = useState<PropItem | null>(null);
+  const [selectedPropUid, setSelectedPropUid] = useState<string | null>(null);
+  const selectedProp = inventory.find((i) => i.item_uid === selectedPropUid) ?? null;
   const [targetUsername, setTargetUsername] = useState<string>('');
   const [delayHours, setDelayHours] = useState<number>(0);
   const [targetEventId, setTargetEventId] = useState<string>('');
@@ -313,8 +314,10 @@ export const BankView: React.FC = () => {
                   key={item.item_uid}
                   type="button"
                   onClick={() => {
-                    setSelectedProp(isSelected ? null : item);
+                    setSelectedPropUid(isSelected ? null : item.item_uid);
                     setDelayHours(0);
+                    setTargetUsername('');
+                    setTargetEventId('');
                   }}
                   className={`aspect-square border ${
                     isSelected ? 'border-white bg-white/15' : 'border-white/10'
@@ -440,7 +443,7 @@ export const BankView: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={() => setSelectedProp(null)}
+                onClick={() => setSelectedPropUid(null)}
                 className="text-[10px] text-zinc-500 hover:text-zinc-300"
               >
                 [CLOSE X]
@@ -560,14 +563,17 @@ export const BankView: React.FC = () => {
             ) && (
               <DebouncedButton
                 onAsyncClick={async () => {
-                  await useProp({
+                  const res = await useProp({
                     item_uid: selectedProp.item_uid,
                     target_username: targetUsername || undefined,
                     delay_hours: delayHours,
                     event_id: targetEventId || undefined,
                   });
-                  if (selectedProp.prop_code !== 'P10') {
-                    setSelectedProp(null);
+                  setDelayHours(0);
+                  setTargetUsername('');
+                  setTargetEventId('');
+                  if (res && selectedProp.prop_code !== 'P10') {
+                    setSelectedPropUid(null);
                   }
                 }}
                 className="w-full py-2 bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-xs uppercase tracking-widest font-bold hover:bg-emerald-500/30"
@@ -600,12 +606,12 @@ export const BankView: React.FC = () => {
                 {spyResultModal.target_active_bets.map((b: any) => (
                   <div
                     key={b.bet_id}
-                    className="p-2 bg-black/60 border border-white/10 flex items-center justify-between text-[11px]"
+                    className="p-2 bg-black/60 border border-white/10 flex items-center justify-between gap-2 text-[11px]"
                   >
-                    <span>
-                      EVENT #{b.event_id} | PICK: <strong className="text-white">{b.choice}</strong>
+                    <span className="truncate">
+                      {b.event_title || `EVENT #${b.event_id}`} | PICK: <strong className="text-white">{b.choice}</strong>
                     </span>
-                    <span className="text-emerald-400">
+                    <span className="text-emerald-400 shrink-0">
                       ${Number(b.amount).toLocaleString()} @ {b.locked_odds}x
                     </span>
                   </div>

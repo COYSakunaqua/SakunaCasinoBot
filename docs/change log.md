@@ -4,12 +4,13 @@
 
 ---
 
-## [V6.5] — 現行開發基準 (Current Baseline)
-* **登入與體驗升級**：實裝零摩擦 4 位數 PIN 登入（老玩家專屬創世金鑰 / 新玩家通用碼 `'0000'`）；移除前端公開 Dev Bypass 按鈕，改為後端驗證 `UAT_MASTER_PIN` 並整合 Mastermind 專屬管理測試後台。
+## [V6.5] — 現行生產基準 (Production Live)
+* **登入與體驗升級**：實裝零摩擦 4 位數 PIN 登入（老玩家專屬創世金鑰 / 新玩家通用碼 `'0000'`，含 `glory_points <= 0` 舊玩家保底規則）；移除前端公開 Dev Bypass 按鈕，改為後端驗證 `UAT_MASTER_PIN` 並整合 Mastermind 專屬管理測試後台。
 * **每日經濟分拆**：將「每日資金簽到 (`/economy/daily`)」與「每日戰術補給 (`/economy/daily_supply`)」獨立分離。
-* **道具系統 100% 實裝**：完成 P01~P10 道具、硬核 5 格戰術腰帶（含 P10 持續監控至隔日 07:00 HKT）、`Active_Effects` 資料表與雙樹全服洗點協議。
-* **賽事與排行榜升級**：引入 Formula A2 賠率模型、8 大聯賽/盃賽篩選，以及反壟斷週冠榜（Option B，每週一 07:00 HKT 派獎）。
-* **血月公式修正**：血月 All-in 賠率更新為 $1.0 + (\text{base\_a2} - 1.0) \times 2.20$（淨利 $2.2$ 倍），並於血月期間全面禁用 P08 道具。
+* **道具系統 100% 實裝**：完成 P01~P10 道具、硬核 5 格戰術腰帶（含 P10 持續監控至隔日 07:00 HKT 並附帶賽事標題）、`Active_Effects` 資料表與雙樹全服洗點協議。
+* **賽事、週冠與預言機升級**：引入 Formula A2 賠率模型、8 大聯賽/盃賽篩選，以及反壟斷週冠榜（Option B，每週一 07:00 HKT 派獎，採週期內已結算賽事 `status = 2` 損益歸屬計算）；升級雙預言機隊名去歐語重音、8 大聯賽別名對照防撞名與 3 日完賽查詢視窗。
+* **血月公式與視覺修正**：血月 All-in 賠率更新為 $1.0 + (\text{base\_a2} - 1.0) \times 2.20$（淨利 $2.2$ 倍）、血月期間全面禁用 P08 道具，並於前端主容器實裝血月深紅發光警戒模式。
+* **Production 安全加固與免費雲端上線**：完成 `ENV=production` Fail-Fast 啟動檢核、`DEV_UAT_TOKEN` 與測試作弊指令封鎖；完成 Step 5 離線創世金鑰遷移與 Step 6 免費雲端部署（Vercel Hobby `https://casinoys.vercel.app` + Render Free Singapore `https://casinoys-v65-backend.onrender.com` + GitHub Actions 每日 07:00 HKT 自動結算）。
 * **前端架構定型**：Next.js 14.2.15 App Router + Zustand SPA 四大核心視圖（`RankView`、`BankView`、`ArenaView`、`TreesView`）與 `TacticalManualModal` 實裝完成，全面收斂由 Google Antigravity IDE 維護。
 
 ## [V6.3] — 道具與雙預言機雛形

@@ -49,7 +49,13 @@ export default function HomePage() {
   const isMastermind = Boolean(user?.is_admin);
 
   return (
-    <div className="relative w-full max-w-[420px] mx-auto min-h-screen bg-zinc-950 flex flex-col border-x border-white/5 shadow-2xl terminal-grid">
+    <div
+      className={`relative w-full max-w-[420px] mx-auto min-h-screen flex flex-col border-x shadow-2xl terminal-grid transition-all duration-500 ${
+        system.is_blood_moon
+          ? 'bg-[#100508] border-rose-500/40 shadow-[0_0_45px_rgba(244,63,94,0.28)]'
+          : 'bg-zinc-950 border-white/5'
+      }`}
+    >
       {/* Global [?] Tactical Manual & 10-Prop Codex Modal */}
       <TacticalManualModal />
 
@@ -282,7 +288,13 @@ export default function HomePage() {
 
       {/* Ultra-Clean Top Bar (Only shown when authenticated) */}
       {isAuthenticated && user && (
-        <header className="sticky top-0 z-30 bg-zinc-950/95 backdrop-blur-md border-b border-white/10 px-4 py-2.5 flex items-center justify-between font-mono">
+        <header
+          className={`sticky top-0 z-30 backdrop-blur-md border-b px-4 py-2.5 flex items-center justify-between font-mono transition-colors duration-500 ${
+            system.is_blood_moon
+              ? 'bg-[#120609]/95 border-rose-500/30'
+              : 'bg-zinc-950/95 border-white/10'
+          }`}
+        >
           {/* Left: Player Callsign & VIP + Blood Moon Indicator */}
           <div className="flex items-center space-x-2">
             <span className="text-xs font-bold text-zinc-100">
@@ -363,7 +375,13 @@ export default function HomePage() {
 
       {/* Bottom 4-Tab Navigation Dock (Only shown when authenticated) */}
       {isAuthenticated && (
-        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-40 bg-zinc-950 border-t border-white/10 grid grid-cols-4 h-12 text-[11px] font-mono">
+        <nav
+          className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-40 border-t grid grid-cols-4 h-12 text-[11px] font-mono transition-colors duration-500 ${
+            system.is_blood_moon
+              ? 'bg-[#120609] border-rose-500/30'
+              : 'bg-zinc-950 border-white/10'
+          }`}
+        >
           {navTabs.map((tab) => {
             const isActive = currentView === tab.id;
             return (

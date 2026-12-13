@@ -30,7 +30,8 @@ export const TreesView: React.FC = () => {
   const [incProp, setIncProp] = useState<string>('P08');
   const [decProp, setDecProp] = useState<string>('P10');
 
-  const [selectedProp, setSelectedProp] = useState<PropItem | null>(null);
+  const [selectedPropUid, setSelectedPropUid] = useState<string | null>(null);
+  const selectedProp = inventory.find((i) => i.item_uid === selectedPropUid) ?? null;
   const [targetUsername, setTargetUsername] = useState<string>('');
   const [delayHours, setDelayHours] = useState<number>(0);
   const [targetEventId, setTargetEventId] = useState<string>('');
@@ -435,7 +436,12 @@ export const TreesView: React.FC = () => {
                 <button
                   key={item.item_uid}
                   type="button"
-                  onClick={() => setSelectedProp(isSelected ? null : item)}
+                  onClick={() => {
+                    setSelectedPropUid(isSelected ? null : item.item_uid);
+                    setDelayHours(0);
+                    setTargetUsername('');
+                    setTargetEventId('');
+                  }}
                   className={`border-l-2 ${
                     isGreater ? 'border-l-amber-500' : 'border-l-cyan-500'
                   } ${
@@ -517,7 +523,7 @@ export const TreesView: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={() => setSelectedProp(null)}
+                onClick={() => setSelectedPropUid(null)}
                 className="text-[10px] text-zinc-400 hover:text-white"
               >
                 [CLOSE X]
@@ -610,13 +616,16 @@ export const TreesView: React.FC = () => {
             ) && (
               <DebouncedButton
                 onAsyncClick={async () => {
-                  await useProp({
+                  const res = await useProp({
                     item_uid: selectedProp.item_uid,
                     target_username: targetUsername || undefined,
                     delay_hours: delayHours,
                     event_id: targetEventId || undefined,
                   });
-                  if (selectedProp.prop_code !== 'P10') setSelectedProp(null);
+                  setDelayHours(0);
+                  setTargetUsername('');
+                  setTargetEventId('');
+                  if (res && selectedProp.prop_code !== 'P10') setSelectedPropUid(null);
                 }}
                 className="w-full py-1.5 bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[10px] uppercase font-bold"
               >
@@ -640,12 +649,12 @@ export const TreesView: React.FC = () => {
               spyResultModal.target_active_bets.map((b: any) => (
                 <div
                   key={b.bet_id}
-                  className="flex justify-between bg-black/60 p-1.5 border border-white/10"
+                  className="flex justify-between items-center gap-2 bg-black/60 p-1.5 border border-white/10"
                 >
-                  <span>
-                    EVENT #{b.event_id} | PICK: {b.choice}
+                  <span className="truncate">
+                    {b.event_title || `EVENT #${b.event_id}`} | PICK: {b.choice}
                   </span>
-                  <span className="text-emerald-400">
+                  <span className="text-emerald-400 shrink-0">
                     ${Number(b.amount).toLocaleString()} @ {b.locked_odds}x
                   </span>
                 </div>

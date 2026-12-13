@@ -4,6 +4,7 @@ import os
 import random
 import re
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Union, Dict, Any
@@ -25,6 +26,7 @@ from backend.routers.props import (
     MAX_INVENTORY_SIZE,
     PROP_DEFINITIONS,
     cleanup_expired_p10_items,
+    compute_cycle_settled_betting_net,
     get_user_occupied_slots_count,
     get_weekly_reset_anchor_utc,
     process_matured_vaults,
@@ -84,11 +86,141 @@ class AdminActionRequest(BaseModel):
     action: str
     payload: Optional[Dict[str, Any]] = None
 
+GENERIC_CLUB_TOKENS = {
+    "fc", "cf", "sc", "afc", "ac", "as", "ss", "ssc", "rc", "rcd", "cd",
+    "ud", "sd", "fk", "sk", "sv", "vfl", "vfb", "tsg", "fsv", "bsc", "bc",
+    "1", "04", "05", "1899",
+}
+
+TEAM_CANONICAL_ALIASES = {
+    "manchester city": "manchester_city",
+    "man city": "manchester_city",
+    "manchester united": "manchester_united",
+    "man utd": "manchester_united",
+    "man united": "manchester_united",
+    "inter milan": "inter_milan",
+    "internazionale": "inter_milan",
+    "inter": "inter_milan",
+    "ac milan": "ac_milan",
+    "milan": "ac_milan",
+    "real madrid": "real_madrid",
+    "atletico madrid": "atletico_madrid",
+    "atletico de madrid": "atletico_madrid",
+    "club atletico de madrid": "atletico_madrid",
+    "sheffield united": "sheffield_united",
+    "sheffield wednesday": "sheffield_wednesday",
+    "bristol city": "bristol_city",
+    "bristol rovers": "bristol_rovers",
+    "wolverhampton wanderers": "wolverhampton",
+    "wolverhampton": "wolverhampton",
+    "wolves": "wolverhampton",
+    "tottenham hotspur": "tottenham",
+    "tottenham": "tottenham",
+    "spurs": "tottenham",
+    "brighton and hove albion": "brighton",
+    "brighton hove albion": "brighton",
+    "brighton": "brighton",
+    "west ham united": "west_ham",
+    "west ham": "west_ham",
+    "newcastle united": "newcastle",
+    "newcastle": "newcastle",
+    "nottingham forest": "nottingham_forest",
+    "nottm forest": "nottingham_forest",
+    "leicester city": "leicester",
+    "leicester": "leicester",
+    "ipswich town": "ipswich",
+    "ipswich": "ipswich",
+    "leeds united": "leeds",
+    "leeds": "leeds",
+    "athletic bilbao": "athletic_bilbao",
+    "athletic club": "athletic_bilbao",
+    "real sociedad": "real_sociedad",
+    "real betis": "real_betis",
+    "betis": "real_betis",
+    "celta vigo": "celta_vigo",
+    "celta de vigo": "celta_vigo",
+    "celta": "celta_vigo",
+    "deportivo alaves": "alaves",
+    "alaves": "alaves",
+    "bayern munich": "bayern_munich",
+    "bayern munchen": "bayern_munich",
+    "borussia monchengladbach": "monchengladbach",
+    "monchengladbach": "monchengladbach",
+    "b monchengladbach": "monchengladbach",
+    "borussia m gladbach": "monchengladbach",
+    "m gladbach": "monchengladbach",
+    "mgladbach": "monchengladbach",
+    "borussia dortmund": "dortmund",
+    "dortmund": "dortmund",
+    "bayer leverkusen": "leverkusen",
+    "leverkusen": "leverkusen",
+    "rb leipzig": "rb_leipzig",
+    "rasenballsport leipzig": "rb_leipzig",
+    "leipzig": "rb_leipzig",
+    "eintracht frankfurt": "eintracht_frankfurt",
+    "frankfurt": "eintracht_frankfurt",
+    "koln": "fc_koln",
+    "cologne": "fc_koln",
+    "mainz": "mainz",
+    "hoffenheim": "hoffenheim",
+    "stuttgart": "stuttgart",
+    "wolfsburg": "wolfsburg",
+    "bochum": "bochum",
+    "union berlin": "union_berlin",
+    "hertha": "hertha_berlin",
+    "hertha berlin": "hertha_berlin",
+    "st pauli": "st_pauli",
+    "werder bremen": "werder_bremen",
+    "hellas verona": "verona",
+    "verona": "verona",
+    "as roma": "as_roma",
+    "roma": "as_roma",
+    "lazio": "lazio",
+    "napoli": "napoli",
+    "atalanta": "atalanta",
+    "paris saint germain": "paris_saint_germain",
+    "paris sg": "paris_saint_germain",
+    "psg": "paris_saint_germain",
+    "sporting lisbon": "sporting_cp",
+    "sporting cp": "sporting_cp",
+    "psv eindhoven": "psv",
+    "psv": "psv",
+    "olympiacos": "olympiacos",
+    "olympiakos": "olympiacos",
+    "olympiacos piraeus": "olympiacos",
+    "red star belgrade": "crvena_zvezda",
+    "crvena zvezda": "crvena_zvezda",
+}
+
 def _normalize_team_name(name: str) -> str:
-    cleaned = name.lower().strip()
-    for token in [" fc", " cf", " sc", " afc", " united", " city", " hotspur", ".", "-"]:
-        cleaned = cleaned.replace(token, "")
-    return cleaned.strip()
+    text = (name or "").strip().lower()
+    for src_ch, dst_ch in (("ß", "ss"), ("ø", "o"), ("æ", "ae"), ("ł", "l")):
+        text = text.replace(src_ch, dst_ch)
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.replace("&", " ")
+    text = re.sub(r"[.\-'/]+", " ", text)
+    cleaned = re.sub(r"\s+", " ", text).strip()
+
+    if cleaned in TEAM_CANONICAL_ALIASES:
+        return TEAM_CANONICAL_ALIASES[cleaned]
+
+    tokens = [tok for tok in cleaned.split() if tok not in GENERIC_CLUB_TOKENS]
+    stripped = " ".join(tokens) if tokens else cleaned
+    return TEAM_CANONICAL_ALIASES.get(stripped, stripped)
+
+def _single_team_match(n1: str, n2: str) -> bool:
+    if not n1 or not n2:
+        return False
+    if n1 == n2:
+        return True
+    if "_" in n1 or "_" in n2:
+        return n1 == n2
+    t1 = {w for w in n1.split() if len(w) >= 2}
+    t2 = {w for w in n2.split() if len(w) >= 2}
+    if not t1 or not t2:
+        return False
+    return t1 <= t2 or t2 <= t1
 
 def _teams_match(title: str, home_name: str, away_name: str) -> bool:
     if not title or " vs " not in title:
@@ -99,7 +231,7 @@ def _teams_match(title: str, home_name: str, away_name: str) -> bool:
     ev_home, ev_away = clean_title.split(" vs ", 1)
     nh1, na1 = _normalize_team_name(ev_home), _normalize_team_name(ev_away)
     nh2, na2 = _normalize_team_name(home_name), _normalize_team_name(away_name)
-    return ((nh1 in nh2) or (nh2 in nh1)) and ((na1 in na2) or (na2 in na1))
+    return _single_team_match(nh1, nh2) and _single_team_match(na1, na2)
 
 def _is_user_tax_free(active_buffs: dict, now_utc: datetime) -> bool:
     if not active_buffs:
@@ -257,9 +389,8 @@ async def process_weekly_championship_rewards(force_current_week: bool = False):
     try:
         this_monday_anchor_utc = get_weekly_reset_anchor_utc()
         if force_current_week:
-            start_utc = this_monday_anchor_utc
-            end_utc = datetime.now(timezone.utc) + timedelta(minutes=1)
             week_tag = f"WK_TEST_{int(time.time())}"
+            betting_net_by_user = compute_cycle_settled_betting_net(this_monday_anchor_utc, None)
         else:
             start_utc = this_monday_anchor_utc - timedelta(days=7)
             end_utc = this_monday_anchor_utc
@@ -276,28 +407,10 @@ async def process_weekly_championship_rewards(force_current_week: bool = False):
             if chk_resp and getattr(chk_resp, "data", []):
                 return
 
-        tx_resp = (
-            supabase.table("Transactions")
-            .select("app_uuid, amount, tx_type, created_at")
-            .gte("created_at", start_utc.isoformat())
-            .lt("created_at", end_utc.isoformat())
-            .execute()
-        )
-        prev_week_tx = getattr(tx_resp, "data", []) if tx_resp else []
-        if not prev_week_tx:
-            return
+            betting_net_by_user = compute_cycle_settled_betting_net(start_utc, end_utc)
 
-        betting_net_by_user = {}
-        for t in prev_week_tx:
-            uid = t.get("app_uuid")
-            ttype = t.get("tx_type")
-            amt = int(t.get("amount") or 0)
-            if not uid:
-                continue
-            if ttype in BETTING_ONLY_INCOME_TYPES and amt > 0:
-                betting_net_by_user[uid] = betting_net_by_user.get(uid, 0) + amt
-            elif ttype in BETTING_ONLY_OUTCOME_TYPES and amt < 0:
-                betting_net_by_user[uid] = betting_net_by_user.get(uid, 0) + amt
+        if not betting_net_by_user:
+            return
 
         u_resp = (
             supabase.table("Users")
@@ -519,7 +632,13 @@ async def fetch_and_open_matches() -> int:
 
 async def resolve_match_winner(event: dict, api_football_fixtures: list) -> Optional[str]:
     title = event.get("title", "")
+    ev_ts = event.get("commence_time")
     for fix in api_football_fixtures:
+        fix_ts = (fix.get("fixture") or {}).get("timestamp")
+        if ev_ts is not None and fix_ts is not None:
+            if abs(int(fix_ts) - int(ev_ts)) > 36 * 3600:
+                continue
+
         teams = fix.get("teams") or {}
         home_name = (teams.get("home") or {}).get("name", "")
         away_name = (teams.get("away") or {}).get("name", "")
@@ -543,6 +662,7 @@ async def fetch_api_football_finished_fixtures() -> list:
 
     now_utc = datetime.now(timezone.utc)
     dates_to_check = [
+        (now_utc - timedelta(days=2)).strftime("%Y-%m-%d"),
         (now_utc - timedelta(days=1)).strftime("%Y-%m-%d"),
         now_utc.strftime("%Y-%m-%d"),
     ]

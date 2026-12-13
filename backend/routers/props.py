@@ -128,6 +128,65 @@ def get_weekly_reset_anchor_utc() -> datetime:
         monday_0700 -= timedelta(days=7)
     return monday_0700.astimezone(timezone.utc)
 
+BETTING_NET_TX_TYPES = ["bet_win", "bet_place", "mystery_box", "revert_win"]
+
+def compute_cycle_settled_betting_net(
+    start_utc: datetime,
+    end_utc: Optional[datetime] = None,
+) -> dict[str, int]:
+    """
+    計算指定週期 [start_utc, end_utc) 內「已完賽結算賽事 (Events.status == 2)」之各玩家純賭球淨損益。
+    - 未結算賽事 (status == 0) 不計入，避免提前下注尚未開踢之球賽遭誤扣積分。
+    - 以賽事完賽基準點 finish_ts = (commence_time or created_at) + 6300 秒 判定所屬週期，
+      確保週日深夜完賽、週一 07:00 HKT 排程結算之球賽完整歸屬回剛結束的一週（含本金與派彩），不跨週切割亦不重複計算。
+    """
+    start_ts = int(start_utc.timestamp())
+    end_ts = int(end_utc.timestamp()) if end_utc is not None else None
+
+    ev_resp = (
+        supabase.table("Events")
+        .select("event_id, commence_time, created_at")
+        .eq("status", 2)
+        .execute()
+    )
+    settled_rows = getattr(ev_resp, "data", []) if ev_resp else []
+
+    cycle_eids = []
+    for ev in settled_rows:
+        eid = ev.get("event_id")
+        base_ts = ev.get("commence_time") if ev.get("commence_time") is not None else ev.get("created_at")
+        if eid is None or base_ts is None:
+            continue
+        finish_ts = int(base_ts) + 6300
+        if finish_ts >= start_ts and (end_ts is None or finish_ts < end_ts):
+            cycle_eids.append(str(int(eid)))
+
+    if not cycle_eids:
+        return {}
+
+    betting_net_by_user: dict[str, int] = {}
+    for i in range(0, len(cycle_eids), 100):
+        chunk = cycle_eids[i : i + 100]
+        tx_resp = (
+            supabase.table("Transactions")
+            .select("app_uuid, amount, tx_type")
+            .in_("event_id", chunk)
+            .in_("tx_type", BETTING_NET_TX_TYPES)
+            .execute()
+        )
+        for t in (getattr(tx_resp, "data", []) if tx_resp else []):
+            uid = t.get("app_uuid")
+            ttype = t.get("tx_type")
+            amt = int(t.get("amount") or 0)
+            if not uid:
+                continue
+            if ttype == "bet_win" and amt > 0:
+                betting_net_by_user[uid] = betting_net_by_user.get(uid, 0) + amt
+            elif ttype in ("bet_place", "mystery_box", "revert_win") and amt < 0:
+                betting_net_by_user[uid] = betting_net_by_user.get(uid, 0) + amt
+
+    return betting_net_by_user
+
 def get_next_0700_hkt_utc_iso() -> str:
     now_hkt = datetime.now(HKT)
     target_0700 = now_hkt.replace(hour=7, minute=0, second=0, microsecond=0)
@@ -838,7 +897,23 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
             .eq("status", 0)
             .execute()
         )
-        t_bets = getattr(b_resp, "data", []) if b_resp else []
+        t_bets_raw = getattr(b_resp, "data", []) if b_resp else []
+        eids = list({int(b["event_id"]) for b in t_bets_raw if b.get("event_id") is not None})
+        ev_title_map = {}
+        if eids:
+            ev_resp = supabase.table("Events").select("event_id, title").in_("event_id", eids).execute()
+            for ev in (getattr(ev_resp, "data", []) if ev_resp else []):
+                ev_title_map[int(ev["event_id"])] = ev.get("title") or f"EVENT #{ev['event_id']}"
+
+        t_bets = [
+            {
+                **b,
+                "event_title": ev_title_map.get(int(b["event_id"]), f"EVENT #{b.get('event_id')}")
+                if b.get("event_id") is not None
+                else "UNKNOWN EVENT",
+            }
+            for b in t_bets_raw
+        ]
 
         result_payload = {
             "effect": "P10_SPY",

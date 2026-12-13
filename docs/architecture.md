@@ -8,11 +8,11 @@ CasinOYS V6.5 已徹底捨棄 Discord 機器人的框架束縛（舊版檔案封
 
 * **後端驅動開發 (Backend-Driven)**：API 金庫負責絕對的安全性、防套利驗證、金融帳本寫入與所有數學模型計算。
 * **單頁面應用程式 (SPA)**：前端採用 Next.js 14.2.15 (App Router) 搭配 Zustand，捨棄所有網頁跳轉機制，利用全域視圖狀態 (`currentView`) 搭配 Optimistic UI 與 2 秒防連點節流閥 (`DebouncedButton`)，提供暗黑極簡風格與 0 延遲體感。
-* **部署與排程架構**：
-  * **Frontend (Next.js 14)**：部署至 **Vercel**，設定環境變數 `BACKEND_URL` 指向後端網址（由 `next.config.mjs` 的 `/api/:path*` Rewrite 代理轉發）。
-  * **Backend (FastAPI)**：部署至 **Render / Railway / Fly.io** 等常駐容器（**嚴禁部署於 Vercel Serverless**，以確保 `economy.py` 涓滴效應與 `internal.py` 每日結算的 `BackgroundTasks` 不會因 HTTP 回應結束而被強制中斷）。
-  * **定時排程 (每日 07:00 HKT)**：使用 **GitHub Actions Cron** 準時發送 `POST /api/internal/daily_settlement`（夾帶 `x-cron-secret` Header）觸發雙預言機結算、週一週冠派獎與血月引擎。
-  * **Database**：沿用現有 **Supabase (PostgreSQL)** 專案（保留舊 Discord 玩家的 `glory_points` 與歷史資料）。
+* **部署與排程架構（Production 已正式上線 — 100% 免費方案）**：
+  * **Frontend (Next.js 14.2.15)**：部署至 **Vercel Hobby**（`https://casinoys.vercel.app`），設定環境變數 `BACKEND_URL` 指向後端網址（由 `next.config.mjs` 的 `/api/:path*` Rewrite 代理轉發）。
+  * **Backend (FastAPI)**：透過根目錄 [Dockerfile](file:///c:/Users/okop6/SakunaBot/Dockerfile) 與 [render.yaml](file:///c:/Users/okop6/SakunaBot/render.yaml) 部署至 **Render Free Tier (Singapore 節點)**（`https://casinoys-v65-backend.onrender.com`），設定 `ENV=production`、`CORS_ORIGINS=https://casinoys.vercel.app` 及機密金鑰（**嚴禁部署於 Vercel Serverless**，以確保 `economy.py` 涓滴效應與 `internal.py` 每日結算的 `BackgroundTasks` 不會因 HTTP 回應結束而被強制中斷；前端 Axios timeout 設為 `65000ms` 以相容免費容器冷啟動喚醒）。
+  * **定時排程 (每日 07:00 HKT)**：使用 **GitHub Actions Cron**（[daily-settlement.yml](file:///c:/Users/okop6/SakunaBot/.github/workflows/daily-settlement.yml)）每日 UTC `23:00` 先喚醒 `/api/health` 並重試，再準時發送 `POST /api/internal/daily_settlement`（夾帶 `x-cron-secret` Header）觸發雙預言機結算、週一週冠派獎與血月引擎。
+  * **Database**：沿用現有 **Supabase (PostgreSQL)** 專案（保留舊 Discord 玩家的 `glory_points` 與歷史資料；每日 07:00 排程存取亦確保免費資料庫維持活躍）。
 
 ---
 
@@ -21,21 +21,22 @@ CasinOYS V6.5 已徹底捨棄 Discord 機器人的框架束縛（舊版檔案封
 本地 Workspace 根目錄位於 `C:\Users\okop6\SakunaBot`：
 
 ### 2.1 後端核心 (`backend/`) — FastAPI RESTful
-* `backend/main.py`：FastAPI 進入點（註：待將 `title="CasinOYS V5 Backend"` 更新為 `CasinOYS V6.5 Backend`）。
-* `backend/dependencies.py`：Token 驗證與管理員權限判斷（含 `DEV_UAT_TOKEN` 與 `UAT_MASTER_PIN`）。
+* `backend/main.py`：FastAPI 進入點（`title="CasinOYS V6.5 Backend"`），動態載入 `CORS_ORIGINS` 與根路徑 `/` 狀態檢查。
+* `backend/utils/dependencies.py`：Token 驗證與管理員權限判斷（含 `DEV_UAT_TOKEN` 在 `ENV=production` 鎖死與 `UAT_MASTER_PIN` Fail-Fast 啟動檢核）。
 * `backend/routers/auth.py`：零摩擦 4 位數 PIN 登入、Glory Points 階梯式轉移、Hard Reset 與 Burn-on-Use 驗證碼銷毀；新玩家通用碼 `'0000'`（VIP 1 + $\$0$ 起步）。
-* `backend/routers/economy.py`：VIP 升級、每日簽到（RNG 老虎機、連勝判定、階梯息、涓滴效應）、每日戰術補給 (`/economy/daily_supply`)、雙樹配點（RNG 天賦樹與 Props 機率樹，含全服洗點協議）。
+* `backend/routers/economy.py`：VIP 升級、每日簽到（RNG 老虎機、連勝判定、階梯息、涓滴效應）、每日戰術補給 (`/economy/daily_supply`)、總覽與即時週冠排行（採當週已結算賽事歸屬之純賭球淨利）。
+* `backend/routers/props.py`：10 大道具執行（含 P10 窺探附帶賽事名稱）、5 格戰術腰帶管理、Props 機率樹微調與重置，以及週冠已結算賽事淨利共用計算函式 (`compute_cycle_settled_betting_net`)。
 * `backend/routers/betting.py`：盤口下注防套利驗證（Formula A2 賠率、8 大聯賽/盃賽篩選）、盲盒物理限購與核動力倍率。
-* `backend/routers/internal.py`：每日 07:00 HKT 排程雙預言機結算、反壟斷週冠榜（Option B）每週一派獎、血月點火閾值判定、平滑富人稅收取、災難倒帶復原 (`/revert`) 與 Mastermind 管理維運指令 (`/internal/admin_action`)。
+* `backend/routers/internal.py`：每日 07:00 HKT 排程雙預言機結算（含去歐語重音與 8 大聯賽球隊別名防撞名比對）、反壟斷週冠榜（Option B）每週一派獎、血月點火閾值判定、平滑富人稅收取、災難倒帶復原 (`/revert`) 與受 Production 白名單保護之 Mastermind 管理維運指令 (`/internal/admin_action`)。
 * `backend/utils/ledger.py`：中央銀行與國稅局模組。統管所有 `Transactions` 不可篡改帳本的寫入與沖銷。
 
 ### 2.2 前端核心 (`src/`) — Next.js 14.2.15 + Zustand
 * **全域大腦 (`useStore.ts`)**：掌管 `user`, `matches`, `system` 與 `currentView` 全域狀態，內建 `Axios` 攔截器（自動夾帶 `Bearer Token`）與 Optimistic UI 樂觀更新。
-* **四大核心視圖 (Views)**：由 SPA 容器依 `currentView` 動態渲染，嚴禁原生 Router：
-  1. `RankView`：排行榜與反壟斷週冠榜（Option B）視圖。
-  2. `BankView`：財富戰情室、每日簽到、活期階梯息、VIP 升級與血月雷達警報（血月期間強制深紅發光模式）。
-  3. `ArenaView`：地下賭場，呈現 8 大聯賽/盃賽未開打賽事、Formula A2 賠率卡片、防呆下注與核動力盲盒。
-  4. `TreesView`：雙樹配點（RNG 天賦樹 / Props 機率樹）與 5 格戰術腰帶管理。
+* **四大核心視圖 (Views)**：由 SPA 容器依 `currentView` 動態渲染，嚴禁原生 Router（血月期間主外框強制進入深紅發光警戒模式）：
+  1. `RankView`：國庫儲備池與血月雷達警報、每週限 1 次公開代號修改、反壟斷週冠榜（Option B）與總資產雙模式排行榜。
+  2. `BankView`：每日簽到領錢、每日戰術補給二選一、VIP 升級進度與折抵、每週收支帳本，以及 5 格戰術腰帶管理。
+  3. `ArenaView`：地下賭場，呈現 8 大聯賽/盃賽未開打賽事、Formula A2 賠率卡片、防呆下注、近 10 筆戰績、核動力盲盒與懸浮 5 格戰術腰帶。
+  4. `TreesView`：雙樹配點（RNG 天賦樹 / Props 機率樹）與懸浮 5 格戰術腰帶管理。
 * **核心元件**：`AuthBridge`（4 位數 PIN 創世登入與空投面板）、`TacticalManualModal`（戰術手冊）、`DebouncedButton`（2 秒防連點節流閥）與 Mastermind 專屬管理測試後台。
 
 ### 2.3 封存目錄 (`_old_archive/`)
@@ -72,7 +73,7 @@ CasinOYS V6.5 已徹底捨棄 Discord 機器人的框架束縛（舊版檔案封
      * Rank 3：VIP 4 + `3 TP / 3 PP`
      * Rank 4：VIP 3 + $\$10,000$ + `2 TP / 2 PP`
      * Rank 5：VIP 3 + `2 TP / 2 PP`
-     * Rank 6 以下：VIP 2 + $\$5,000$ + `1 TP / 1 PP`
+     * Rank 6 以下（或舊帳號 `glory_points <= 0` 保底）：VIP 2 + $\$5,000$ + `1 TP / 1 PP`
    * 全新玩家輸入通用碼 `'0000'`：以 **VIP 1 + $\$0$ + `0 TP / 0 PP`** 起步。
    * 系統實體與隔離：`TREASURY` 國庫初始化餘額為 `$\$0$`；`Mastermind` 管理員帳號於排行榜、週冠榜、涓滴效應、P01/P10 目標清單中全系統徹底隱形隔離。
 2. **回收端 (Sink — VIP 階級躍遷)**：
@@ -133,6 +134,7 @@ CasinOYS V6.5 已徹底捨棄 Discord 機器人的框架束縛（舊版檔案封
      * 前端大廳 UI 強制進入深紅發光模式。
 
 ### 4.4 雙預言機結算與災難復原
-* **預言機分離**：The Odds API 專責高頻開盤；API-Football 專責 07:00 HKT 結算，強制讀取 `score.fulltime`（常規 90 分鐘 + 傷停補時）。
+* **預言機分離**：The Odds API 專責高頻開盤；API-Football 專責 07:00 HKT 結算（查詢過去 2 天至今日共 3 日完賽紀錄），強制讀取 `score.fulltime`（常規 90 分鐘 + 傷停補時），並搭配歐語重音正規化、8 大聯賽球隊別名防撞名對照（嚴格區分同城球會如 Manchester City / United、Inter / AC Milan）及 36 小時開賽時間鄰近校驗。
+* **週冠純賭球淨利歸屬鐵律**：排行榜與週一 `07:00 HKT` 週冠結算一律僅統計「該週期 `[start_utc, end_utc)` 內已完賽結算賽事（`Events.status = 2`，以 `(commence_time or created_at) + 6300s` 判定所屬週期）」的完整下注損益（`bet_win - bet_place - mystery_box - revert_win`），確保未開打預購注單不扣分、週日完賽週一早結算不跨週切割。
 * **災難倒帶協議 (`/internal/revert`)**：遇預言機投毒時，對未沖銷淨額追加負項沖銷交易（涵蓋 `bet_win` / `revert_win`、`blood_moon_rebate` / `revert_rebate`、`parasite_leech_gain` / `revert_leech` 與國庫 `tax_collection` / `revert_tax`），達成 100% 冪等無損倒帶，嚴禁 `DELETE`。
-* **道具系統詳情**：完整 10 種道具規格與 5 格戰術腰帶規則，請參閱 `@docs/PROPS_SPEC.md`。
+* **道具系統詳情**：完整 10 種道具規格與 5 格戰術腰帶規則，請參閱 [props.md](file:///c:/Users/okop6/SakunaBot/docs/props.md)。
