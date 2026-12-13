@@ -596,7 +596,10 @@ export const ArenaView: React.FC = () => {
 
                     {/* Expanded Bet Slip Drawer */}
                     {isThisMatchSelected && selectedChoice && betPreview && (
-                      <div className="bg-zinc-950/90 border border-white/15 p-3 space-y-2.5 mt-2">
+                      <form
+                        onSubmit={(e) => e.preventDefault()}
+                        className="bg-zinc-950/90 border border-white/15 p-3 space-y-2.5 mt-2"
+                      >
                         <div className="flex items-center justify-between text-[10px] text-zinc-400">
                           <span>
                             // STAKE_ALLOCATION [{selectedChoice}] @{' '}
@@ -615,6 +618,7 @@ export const ArenaView: React.FC = () => {
                             <span className="text-zinc-500 text-xs">$</span>
                             <input
                               type="number"
+                              enterKeyHint="done"
                               value={betAmountStr}
                               onChange={(e) => {
                                 setIsAllIn(false);
@@ -661,6 +665,7 @@ export const ArenaView: React.FC = () => {
                         </div>
 
                         <DebouncedButton
+                          type="submit"
                           disabled={
                             betPreview.amount <= 0 || betPreview.amount > bankAmount
                           }
@@ -681,7 +686,7 @@ export const ArenaView: React.FC = () => {
                             [ NET: +$ {Math.max(0, betPreview.estNet).toLocaleString()} ]
                           </span>
                         </DebouncedButton>
-                      </div>
+                      </form>
                     )}
                   </div>
                 );

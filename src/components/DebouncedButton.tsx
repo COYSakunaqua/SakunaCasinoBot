@@ -11,6 +11,7 @@ export const DebouncedButton: React.FC<DebouncedButtonProps> = ({
   onAsyncClick,
   cooldownMs = 2000,
   disabled,
+  type = 'button',
   children,
   className = '',
   ...props
@@ -34,6 +35,7 @@ export const DebouncedButton: React.FC<DebouncedButtonProps> = ({
   return (
     <button
       {...props}
+      type={type}
       onClick={handleClick}
       disabled={isLocked || disabled}
       className={`transition-all duration-200 ${

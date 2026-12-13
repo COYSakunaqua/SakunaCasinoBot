@@ -87,15 +87,17 @@ export default function HomePage() {
                   // 01. REFUND / REVERT &amp; RESPEC OPS
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <form onSubmit={(e) => e.preventDefault()} className="flex items-center gap-1.5">
                   <input
                     type="number"
+                    enterKeyHint="done"
                     value={revertEventId}
                     onChange={(e) => setRevertEventId(e.target.value)}
                     placeholder="Event ID to Refund/Revert..."
                     className="flex-1 bg-zinc-900 border border-white/20 px-2.5 py-1.5 text-xs text-zinc-100"
                   />
                   <DebouncedButton
+                    type="submit"
                     disabled={!revertEventId.trim()}
                     onAsyncClick={async () => {
                       await adminExecute('REVERT_EVENT', { event_id: revertEventId.trim() });
@@ -105,7 +107,7 @@ export default function HomePage() {
                   >
                     [ ↺ REVERT_MATCH ]
                   </DebouncedButton>
-                </div>
+                </form>
 
                 <DebouncedButton
                   onAsyncClick={() => adminExecute('RESPEC_ALL')}

@@ -32,6 +32,14 @@ export default function RootLayout({
 }) {
   return (
     <html lang="zh-HK" className="dark">
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "window.__deferredPwaPrompt=null;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__deferredPwaPrompt=e;});",
+          }}
+        />
+      </head>
       <body className="bg-[#09090b] text-[#f4f4f5] antialiased selection:bg-zinc-700 selection:text-white">
         {children}
       </body>

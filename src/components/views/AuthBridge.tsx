@@ -1,7 +1,7 @@
 // src/components/views/AuthBridge.tsx
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 
@@ -12,6 +12,8 @@ export const AuthBridge: React.FC = () => {
   const [username, setUsername] = useState<string>('');
   const [pin, setPin] = useState<string>('');
   const [bindCode, setBindCode] = useState<string>('');
+  const pinInputRef = useRef<HTMLInputElement>(null);
+  const bindCodeInputRef = useRef<HTMLInputElement>(null);
 
   // 強制只允許輸入純數字 (0-9) 並限制最多 4 碼
   const handleDigitsOnly = (val: string, setter: (v: string) => void) => {
@@ -65,7 +67,7 @@ export const AuthBridge: React.FC = () => {
             </p>
           </div>
 
-          <div className="space-y-3.5">
+          <form onSubmit={(e) => e.preventDefault()} className="space-y-3.5">
             <div className="space-y-1">
               <label className="text-[9px] uppercase tracking-widest text-zinc-400">
                 1. DISPLAY USERNAME (2-20 CHARS)
@@ -73,8 +75,15 @@ export const AuthBridge: React.FC = () => {
               <input
                 type="text"
                 maxLength={20}
+                enterKeyHint="next"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (pin.length !== 4 || bindCode.length !== 4)) {
+                    e.preventDefault();
+                    pinInputRef.current?.focus();
+                  }
+                }}
                 placeholder="e.g. COYSakuna"
                 className="w-full bg-zinc-900 border border-white/20 px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
               />
@@ -85,12 +94,20 @@ export const AuthBridge: React.FC = () => {
                 2. YOUR 4-DIGIT LOGIN PIN (NUMBERS ONLY)
               </label>
               <input
+                ref={pinInputRef}
                 type="tel"
                 inputMode="numeric"
                 pattern="[0-9]*"
                 maxLength={4}
+                enterKeyHint="next"
                 value={pin}
                 onChange={(e) => handleDigitsOnly(e.target.value, setPin)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && bindCode.length !== 4) {
+                    e.preventDefault();
+                    bindCodeInputRef.current?.focus();
+                  }
+                }}
                 placeholder="0000"
                 className="w-full bg-zinc-900 border border-white/20 px-3 py-2.5 text-center text-base font-extrabold tracking-[0.5em] text-emerald-300 focus:outline-none focus:border-emerald-500"
               />
@@ -108,10 +125,12 @@ export const AuthBridge: React.FC = () => {
                 </button>
               </div>
               <input
+                ref={bindCodeInputRef}
                 type="tel"
                 inputMode="numeric"
                 pattern="[0-9]*"
                 maxLength={4}
+                enterKeyHint="go"
                 value={bindCode}
                 onChange={(e) => handleDigitsOnly(e.target.value, setBindCode)}
                 placeholder="XXXX"
@@ -120,6 +139,7 @@ export const AuthBridge: React.FC = () => {
             </div>
 
             <DebouncedButton
+              type="submit"
               disabled={
                 username.trim().length < 2 ||
                 pin.length !== 4 ||
@@ -132,7 +152,7 @@ export const AuthBridge: React.FC = () => {
             >
               START PLAYING &gt;&gt;
             </DebouncedButton>
-          </div>
+          </form>
         </section>
       ) : (
         /* 老玩家與 Mastermind 管理員重登：全畫面只需輸入 4 位數 PIN 碼！ */
@@ -146,7 +166,7 @@ export const AuthBridge: React.FC = () => {
             </p>
           </div>
 
-          <div className="space-y-4 pt-1">
+          <form onSubmit={(e) => e.preventDefault()} className="space-y-4 pt-1">
             <div className="space-y-1.5">
               <label className="text-[9px] uppercase tracking-widest text-zinc-400 block text-center">
                 ENTER YOUR 4-DIGIT PIN
@@ -156,6 +176,8 @@ export const AuthBridge: React.FC = () => {
                 inputMode="numeric"
                 pattern="[0-9]*"
                 maxLength={4}
+                enterKeyHint="go"
+                autoFocus
                 value={pin}
                 onChange={(e) => handleDigitsOnly(e.target.value, setPin)}
                 placeholder="••••"
@@ -164,13 +186,14 @@ export const AuthBridge: React.FC = () => {
             </div>
 
             <DebouncedButton
+              type="submit"
               disabled={pin.length !== 4}
               onAsyncClick={() => loginWithPin(pin)}
               className="w-full py-3 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500 text-emerald-300 text-xs font-bold uppercase tracking-widest"
             >
               ENTER BANK &gt;&gt;
             </DebouncedButton>
-          </div>
+          </form>
         </section>
       )}
     </main>

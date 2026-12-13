@@ -124,9 +124,10 @@ export const RankView: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
+        <form onSubmit={(e) => e.preventDefault()} className="flex items-center justify-between gap-2">
           <input
             type="text"
+            enterKeyHint="done"
             disabled={isCallsignLockedThisWeek}
             value={callsignInput}
             onChange={(e) => setCallsignInput(e.target.value)}
@@ -139,6 +140,7 @@ export const RankView: React.FC = () => {
             className="flex-1 bg-zinc-900 border border-white/15 px-2.5 py-1.5 font-mono text-xs text-zinc-100 rounded-none focus:outline-none focus:border-emerald-500/50 disabled:opacity-50"
           />
           <DebouncedButton
+            type="submit"
             disabled={isCallsignLockedThisWeek || callsignInput.trim().length < 2}
             onAsyncClick={async () => {
               await updateUsername(callsignInput.trim());
@@ -148,7 +150,7 @@ export const RankView: React.FC = () => {
           >
             [ UPDATE_ID ]
           </DebouncedButton>
-        </div>
+        </form>
       </section>
 
       {/* SECTION 3: WEEKLY CHAMPIONSHIP & GLOBAL HIERARCHY */}
