@@ -53,4 +53,7 @@
   * 說明：當玩家達成條件解鎖新功能時（例如升至 VIP 5 解鎖核動力盲盒 `mystery_box`），主動向玩家展示新功能介紹與操作說明。
 * **[ ] 新增最愛球隊功能 (Favourite Team)**
   * 說明：新增玩家設定與管理最愛球隊 (Favourite Team) 的相關功能。
-* **[ ] when the squad is announced (1.25 hours befor ekick off), lower the odds
+* **[x] 賽前 1.25 小時（首發名單公布後）動態下調賠率**
+  * 說明：已於 [betting.py](file:///c:/Users/okop6/SakunaBot/backend/routers/betting.py) 實作開賽前 75 分鐘（`4500` 秒）單段式降賠（淨利潤 $\times 0.80$ 並搭配冷門抑制係數，下限鎖定 `1.01x`；核動力盲盒豁免），並於 [ArenaView.tsx](file:///c:/Users/okop6/SakunaBot/src/components/views/ArenaView.tsx) 顯示「首發名單階段・賠率已下調」警示條與原價劃線對照。
+* **[x] 瀏覽器直接安裝 App（PWA 化）**
+  * 說明：已完成 [manifest.json](file:///c:/Users/okop6/SakunaBot/public/manifest.json)、[sw.js](file:///c:/Users/okop6/SakunaBot/public/sw.js)（`/api/*` 嚴格直連不快取）、`public/icons/` PNG 圖示、[layout.tsx](file:///c:/Users/okop6/SakunaBot/src/app/layout.tsx) PWA Metadata 設定與 [PwaInstallPrompt.tsx](file:///c:/Users/okop6/SakunaBot/src/components/PwaInstallPrompt.tsx)（支援 Android/桌面一鍵安裝與 iOS Safari 加入主畫面指引）。

@@ -37,14 +37,49 @@ def extract_league_and_title(raw_title: str) -> tuple[str, str]:
     return ("MATCH", raw_title.strip())
 
 # --- 核心賠率計算輔助函數 (配方 A2：壓低無腦強隊、指數拉高冷門弱隊) ---
-def get_standard_odds(raw_odds: float, is_p08_boosted: bool = False) -> float:
+LINEUP_WINDOW_SECONDS = 4500  # 開賽前 75 分鐘 (1.25 小時) 首發名單公布區間
+LINEUP_NET_MULTIPLIER = 0.80  # 進入名單階段後，淨利潤單段式收斂為 80% (-20%)
+LINEUP_UPSET_DAMPING = 0.04   # 冷門超額指數紅利收斂係數
+
+
+def is_in_lineup_window(
+    commence_time: Optional[Union[int, float]],
+    now_ts: Optional[int] = None,
+) -> bool:
+    """檢查賽事是否已進入開賽前 1.25 小時 (4500 秒) 首發名單階段（未開賽）。"""
+    if commence_time is None:
+        return False
+    current_ts = int(time.time()) if now_ts is None else int(now_ts)
+    remaining = int(commence_time) - current_ts
+    return 0 < remaining <= LINEUP_WINDOW_SECONDS
+
+
+def apply_lineup_adjustment(base_a2: float) -> float:
+    """
+    開賽前 75 分鐘首發名單階段單段式降賠：
+    僅對淨利 (base_a2 - 1.0) 乘以 0.80 與冷門抑制係數，保證賠率下限 >= 1.01。
+    """
+    if float(base_a2) <= 1.01:
+        return 1.01
+    net = float(base_a2) - 1.0
+    d_upset = 1.0 / (1.0 + LINEUP_UPSET_DAMPING * max(0.0, net - 1.0))
+    adjusted = round(1.0 + net * LINEUP_NET_MULTIPLIER * d_upset, 2)
+    return max(1.01, adjusted)
+
+
+def get_standard_odds(
+    raw_odds: float,
+    is_p08_boosted: bool = False,
+    is_lineup_window: bool = False,
+) -> float:
     """
     【V6.5 配方 A2 強弱極端化賠率公式】：
     Base = 1.0 + 1.05 * ((raw_odds - 1.0) ^ 1.18)
     - 超強必勝隊 (1.20x -> 1.16x) 微幅壓縮蚊子肉
     - 勢均力敵盤 (2.00x -> 2.05x) 維持加薪
-    - 弱隊與大冷門 (6.00x -> 8.02x, 10.0x -> 15.04x) 指數級狂飆！
-    若該場賽事已被玩家使用 P08 強化 (且當前非血月期間)，總賠率再直接 x1.5！
+    - 弱隊與大冷門 (6.00x -> 8.01x, 10.0x -> 15.03x) 指數級狂飆！
+    若已進入開賽前 75 分鐘首發名單階段 (is_lineup_window=True)，先套用單段式降賠；
+    若該場賽事已被玩家使用 P08 強化 (且當前非血月期間)，再直接 x1.5。
     """
     if not raw_odds or float(raw_odds) <= 1.01:
         base = 1.01
@@ -53,23 +88,41 @@ def get_standard_odds(raw_odds: float, is_p08_boosted: bool = False) -> float:
         base = round(1.0 + 1.05 * (net_raw ** 1.18), 2)
         base = max(1.01, base)
 
+    if is_lineup_window:
+        base = apply_lineup_adjustment(base)
+
     if is_p08_boosted and not is_blood_moon_active():
         return round(base * 1.5, 2)
     return base
 
-def get_locked_odds(raw_odds: float, is_fever_time: bool, is_all_in: bool, is_p08_boosted: bool = False) -> float:
+
+def get_locked_odds(
+    raw_odds: float,
+    is_fever_time: bool,
+    is_all_in: bool,
+    is_p08_boosted: bool = False,
+    is_lineup_window: bool = False,
+) -> float:
     """
     計算最終寫入注單的鎖定賠率：
-    - 先以配方 A2 算出強弱拉伸後的標準基底賠率 (base_a2)
-    - 若血月期間且 All-in：淨利潤在 A2 基底上再放大 (1 + (base_a2 - 1) * 2.20)，且血月期間 P08 不生效
-    - 平時：直接採用 get_standard_odds (含 P08 x1.5 判定)
+    - 先依是否處於賽前 75 分鐘名單階段，計算有效基底賠率 (base_eff)
+    - 若血月期間且 All-in：淨利潤在有效基底上放大 (1 + (base_eff - 1) * 2.20)，且血月期間 P08 不生效
+    - 平時：直接採用 get_standard_odds (含首發名單降賠與 P08 x1.5 判定)
     """
     if not raw_odds or float(raw_odds) <= 1.01:
         return 1.01
     if is_fever_time and is_all_in:
-        base_a2 = get_standard_odds(raw_odds, is_p08_boosted=False)
-        return round(1.0 + (base_a2 - 1.0) * 2.20, 2)
-    return get_standard_odds(raw_odds, is_p08_boosted=is_p08_boosted)
+        base_eff = get_standard_odds(
+            raw_odds,
+            is_p08_boosted=False,
+            is_lineup_window=is_lineup_window,
+        )
+        return round(1.0 + (base_eff - 1.0) * 2.20, 2)
+    return get_standard_odds(
+        raw_odds,
+        is_p08_boosted=is_p08_boosted,
+        is_lineup_window=is_lineup_window,
+    )
 
 # --- API 端點 ---
 
@@ -114,6 +167,7 @@ async def get_active_matches(
         raw_a = float(ev.get("odds_a") or 1.0)
         raw_b = float(ev.get("odds_b") or 1.0)
         raw_c = float(ev.get("odds_c") or 1.0)
+        in_lineup_window = is_in_lineup_window(commence_ts, now_ts)
 
         ev_copy["league"] = league_code
         ev_copy["clean_title"] = clean_title
@@ -121,9 +175,13 @@ async def get_active_matches(
         ev_copy["raw_odds_b"] = raw_b
         ev_copy["raw_odds_c"] = raw_c
         ev_copy["is_p08_boosted"] = is_boosted
-        ev_copy["odds_a"] = get_standard_odds(raw_a, is_p08_boosted=is_boosted)
-        ev_copy["odds_b"] = get_standard_odds(raw_b, is_p08_boosted=is_boosted)
-        ev_copy["odds_c"] = get_standard_odds(raw_c, is_p08_boosted=is_boosted)
+        ev_copy["is_lineup_window"] = in_lineup_window
+        ev_copy["normal_odds_a"] = get_standard_odds(raw_a, is_p08_boosted=is_boosted, is_lineup_window=False)
+        ev_copy["normal_odds_b"] = get_standard_odds(raw_b, is_p08_boosted=is_boosted, is_lineup_window=False)
+        ev_copy["normal_odds_c"] = get_standard_odds(raw_c, is_p08_boosted=is_boosted, is_lineup_window=False)
+        ev_copy["odds_a"] = get_standard_odds(raw_a, is_p08_boosted=is_boosted, is_lineup_window=in_lineup_window)
+        ev_copy["odds_b"] = get_standard_odds(raw_b, is_p08_boosted=is_boosted, is_lineup_window=in_lineup_window)
+        ev_copy["odds_c"] = get_standard_odds(raw_c, is_p08_boosted=is_boosted, is_lineup_window=in_lineup_window)
         formatted_events.append(ev_copy)
 
     return formatted_events
@@ -269,9 +327,11 @@ async def place_bet(req: PlaceBetRequest, user = Depends(get_current_user)):
     if not event_data:
         raise HTTPException(status_code=404, detail="賽事已關閉、不存在或已結算，無法下注。")
 
+    now_ts = int(time.time())
     commence_ts = event_data.get("commence_time")
-    if commence_ts is not None and int(commence_ts) <= int(time.time()):
+    if commence_ts is not None and int(commence_ts) <= now_ts:
         raise HTTPException(status_code=403, detail="賽事已開賽鎖盤，無法下注。")
+    in_lineup_window = is_in_lineup_window(commence_ts, now_ts)
 
     # 防套利檢查 (Anti-Arbitrage) 與禁止對盲盒場次手動加注
     existing_bets_resp = (
@@ -318,7 +378,13 @@ async def place_bet(req: PlaceBetRequest, user = Depends(get_current_user)):
         else event_data["odds_c"]
     )
     is_fever_time = is_blood_moon_active()
-    locked_odds = get_locked_odds(raw_odds, is_fever_time, req.is_all_in, is_p08_boosted=is_p08_boosted)
+    locked_odds = get_locked_odds(
+        raw_odds,
+        is_fever_time,
+        req.is_all_in,
+        is_p08_boosted=is_p08_boosted,
+        is_lineup_window=in_lineup_window,
+    )
 
     ledger_res = record_transaction(
         app_uuid=app_uuid,
@@ -352,6 +418,7 @@ async def place_bet(req: PlaceBetRequest, user = Depends(get_current_user)):
         "expected_income": expected_income,
         "expected_net": expected_net,
         "p08_boost_applied": bool(is_p08_boosted and not is_fever_time),
+        "lineup_adjustment_applied": in_lineup_window,
         "blood_moon_all_in_boost": bool(is_fever_time and req.is_all_in),
         "new_bank": ledger_res["new_bank"],
     }

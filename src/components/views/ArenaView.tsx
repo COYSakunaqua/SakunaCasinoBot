@@ -6,6 +6,59 @@ import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PropItem, PendingEffect, MatchEvent } from '@/types/casino';
 
+const LINEUP_WINDOW_SECONDS = 4500;
+const LINEUP_NET_MULTIPLIER = 0.8;
+const LINEUP_UPSET_DAMPING = 0.04;
+
+function calcBaseA2(rawOdds: number): number {
+  if (!rawOdds || rawOdds <= 1.01) return 1.01;
+  return Math.max(1.01, Math.round((1.0 + 1.05 * Math.pow(rawOdds - 1.0, 1.18)) * 100) / 100);
+}
+
+function applyLineupAdjustment(baseA2: number): number {
+  if (baseA2 <= 1.01) return 1.01;
+  const net = baseA2 - 1.0;
+  const dUpset = 1.0 / (1.0 + LINEUP_UPSET_DAMPING * Math.max(0, net - 1.0));
+  return Math.max(1.01, Math.round((1.0 + net * LINEUP_NET_MULTIPLIER * dUpset) * 100) / 100);
+}
+
+function isMatchInLineupWindow(match: MatchEvent, nowMs: number): boolean {
+  if (match.commence_time !== undefined && match.commence_time !== null) {
+    const remaining = match.commence_time - Math.floor(nowMs / 1000);
+    if (remaining > 0 && remaining <= LINEUP_WINDOW_SECONDS) return true;
+  }
+  return Boolean(match.is_lineup_window);
+}
+
+function getDisplayOddsForChoice(
+  match: MatchEvent,
+  choice: 'A' | 'B' | 'C',
+  inLineupWindow: boolean,
+  isBloodMoon: boolean
+): { activeOdds: number; normalOdds: number } {
+  const rawOdds =
+    choice === 'A' ? match.raw_odds_a : choice === 'B' ? match.raw_odds_b : match.raw_odds_c;
+  const serverOdds =
+    choice === 'A' ? match.odds_a : choice === 'B' ? match.odds_b : match.odds_c;
+  const serverNormal =
+    choice === 'A' ? match.normal_odds_a : choice === 'B' ? match.normal_odds_b : match.normal_odds_c;
+  const normalOdds = serverNormal ?? serverOdds;
+
+  if (!inLineupWindow) {
+    return { activeOdds: normalOdds, normalOdds };
+  }
+  if (match.is_lineup_window) {
+    return { activeOdds: serverOdds, normalOdds };
+  }
+
+  const baseA2 = calcBaseA2(rawOdds);
+  let adjusted = applyLineupAdjustment(baseA2);
+  if (match.is_p08_boosted && !isBloodMoon) {
+    adjusted = Math.round(adjusted * 1.5 * 100) / 100;
+  }
+  return { activeOdds: adjusted, normalOdds };
+}
+
 export const ArenaView: React.FC = () => {
   const {
     user,
@@ -100,12 +153,13 @@ export const ArenaView: React.FC = () => {
     if (!match) return null;
 
     const cleanAmt = parseInt(betAmountStr.replace(/[^0-9]/g, ''), 10) || 0;
-    const displayOdds =
-      selectedChoice === 'A'
-        ? match.odds_a
-        : selectedChoice === 'B'
-        ? match.odds_b
-        : match.odds_c;
+    const inLineupWindow = isMatchInLineupWindow(match, nowMs);
+    const { activeOdds: displayOdds } = getDisplayOddsForChoice(
+      match,
+      selectedChoice,
+      inLineupWindow,
+      isBloodMoon
+    );
 
     // 若血月期間且勾選 All-in，賠率套用血月暴擊公式
     let effectiveOdds = displayOdds;
@@ -116,9 +170,9 @@ export const ArenaView: React.FC = () => {
           : selectedChoice === 'B'
           ? match.raw_odds_b
           : match.raw_odds_c;
-      const baseA2 =
-        rawOdds > 1.01 ? Math.round((1.0 + 1.05 * Math.pow(rawOdds - 1.0, 1.18)) * 100) / 100 : 1.01;
-      effectiveOdds = Math.round((1.0 + (baseA2 - 1.0) * 2.2) * 100) / 100;
+      const baseA2 = calcBaseA2(rawOdds);
+      const baseEff = inLineupWindow ? applyLineupAdjustment(baseA2) : baseA2;
+      effectiveOdds = Math.round((1.0 + (baseEff - 1.0) * 2.2) * 100) / 100;
     }
 
     const estIncome = Math.floor(cleanAmt * effectiveOdds);
@@ -130,7 +184,7 @@ export const ArenaView: React.FC = () => {
       estIncome,
       estNet,
     };
-  }, [selectedMatchId, selectedChoice, betAmountStr, isAllIn, isBloodMoon, matches]);
+  }, [selectedMatchId, selectedChoice, betAmountStr, isAllIn, isBloodMoon, matches, nowMs]);
 
   // 處理懸浮 5 格戰術腰帶資料
   const activeEffectSlots: PendingEffect[] = pendingEffects.filter((eff) => {
@@ -398,6 +452,10 @@ export const ArenaView: React.FC = () => {
               </span>
             </div>
 
+            <div className="px-2.5 py-1.5 bg-orange-500/10 border border-orange-500/30 text-[10px] text-orange-200/90 leading-snug">
+              📋 <strong className="text-orange-300">首發名單規則提醒</strong>：開賽前 <strong>75 分鐘</strong>內盤口賠率會自動下調，提早下注可鎖定原價（核動力盲盒豁免）。
+            </div>
+
             {filteredMatches.length === 0 ? (
               <div className="p-6 text-center text-zinc-500 border border-dashed border-white/10">
                 // NO_ACTIVE_MARKETS_IN_THIS_CATEGORY
@@ -405,6 +463,7 @@ export const ArenaView: React.FC = () => {
             ) : (
               filteredMatches.map((match: MatchEvent) => {
                 const isBoosted = Boolean(match.is_p08_boosted);
+                const inLineupWindow = isMatchInLineupWindow(match, nowMs);
                 const isThisMatchSelected = selectedMatchId === match.event_id;
                 const lockedSide = lockedChoiceByEvent[String(match.event_id)];
                 const isMysteryLocked = mysteryLockedEvents.has(String(match.event_id));
@@ -460,15 +519,29 @@ export const ArenaView: React.FC = () => {
                       </div>
                     </div>
 
+                    {inLineupWindow && (
+                      <div className="flex items-center justify-between gap-2 px-2 py-1 bg-orange-500/10 border border-orange-500/35 text-orange-300 text-[9px] font-semibold tracking-wide">
+                        <span>📋 首發名單階段・賠率已下調</span>
+                        <span className="text-orange-400/90 uppercase">LINEUP WINDOW (&lt;75m)</span>
+                      </div>
+                    )}
+
                     {/* 3-Way Odds Grid */}
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
-                          { code: 'A', label: 'HOME (A)', odds: match.odds_a },
-                          { code: 'B', label: 'DRAW (B)', odds: match.odds_b },
-                          { code: 'C', label: 'AWAY (C)', odds: match.odds_c },
+                          { code: 'A', label: 'HOME (A)' },
+                          { code: 'B', label: 'DRAW (B)' },
+                          { code: 'C', label: 'AWAY (C)' },
                         ] as const
                       ).map((opt) => {
+                        const { activeOdds, normalOdds } = getDisplayOddsForChoice(
+                          match,
+                          opt.code,
+                          inLineupWindow,
+                          isBloodMoon
+                        );
+                        const hasLineupDiscount = inLineupWindow && normalOdds > activeOdds;
                         const isPicked =
                           isThisMatchSelected && selectedChoice === opt.code;
                         const isBlocked =
@@ -498,16 +571,23 @@ export const ArenaView: React.FC = () => {
                             >
                               {opt.label}
                             </div>
+                            {hasLineupDiscount && (
+                              <div className="text-[9px] text-zinc-500 line-through leading-none mt-1">
+                                {normalOdds.toFixed(2)}x
+                              </div>
+                            )}
                             <div
                               className={`text-sm font-bold mt-0.5 ${
                                 isPicked
                                   ? 'text-emerald-400'
                                   : isBoosted
                                   ? 'text-amber-400'
+                                  : hasLineupDiscount
+                                  ? 'text-orange-300'
                                   : 'text-zinc-100'
                               }`}
                             >
-                              {opt.odds.toFixed(2)}x
+                              {activeOdds.toFixed(2)}x
                             </div>
                           </button>
                         );

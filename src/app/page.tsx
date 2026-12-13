@@ -10,6 +10,7 @@ import { TreesView } from '@/components/views/TreesView';
 import { AuthBridge } from '@/components/views/AuthBridge';
 import { TacticalManualModal } from '@/components/TacticalManualModal';
 import { DebouncedButton } from '@/components/DebouncedButton';
+import { PwaInstallControl } from '@/components/PwaInstallPrompt';
 import { ViewState } from '@/types/casino';
 
 export default function HomePage() {
@@ -327,6 +328,7 @@ export default function HomePage() {
                 ⚡ ADMIN
               </button>
             )}
+            <PwaInstallControl variant="header" />
             <button
               type="button"
               onClick={() => setManualOpen(true)}
@@ -362,7 +364,10 @@ export default function HomePage() {
 
       {/* Main View Switcher */}
       {!isAuthenticated || currentView === 'AUTH' ? (
-        <AuthBridge />
+        <>
+          <AuthBridge />
+          <PwaInstallControl variant="banner" />
+        </>
       ) : currentView === 'RANK' ? (
         <RankView />
       ) : currentView === 'ARENA' ? (

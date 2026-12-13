@@ -4,6 +4,16 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'CasinOYS',
   description: 'Tactical Sports & Economy Ecosystem',
+  manifest: '/manifest.json',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'CasinOYS',
+  },
+  icons: {
+    icon: '/icons/icon-192.png',
+    apple: '/icons/apple-touch-icon.png',
+  },
 };
 
 export const viewport: Viewport = {
@@ -11,6 +21,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  themeColor: '#09090b',
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({

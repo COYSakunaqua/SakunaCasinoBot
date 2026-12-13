@@ -102,6 +102,10 @@ export interface MatchEvent {
   raw_odds_b: number;
   raw_odds_c: number;
   is_p08_boosted: boolean;
+  is_lineup_window?: boolean;
+  normal_odds_a?: number;
+  normal_odds_b?: number;
+  normal_odds_c?: number;
   commence_time?: number;
 }
 

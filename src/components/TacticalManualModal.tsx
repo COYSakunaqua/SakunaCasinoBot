@@ -163,6 +163,9 @@ export const TacticalManualModal: React.FC = () => {
                 • <strong>配方 A2 強弱極端化賠率</strong>：<code>1 + 1.05 × (Raw - 1)^1.18</code>。壓縮無腦買超強熱門隊的蚊子肉，同時讓冷門弱隊賠率指數級飆升！僅計算常規 90 分鐘 (+傷停補時) 賽果。
               </p>
               <p className="text-zinc-400">
+                • <strong>首發名單降賠機制（賽前 75 分鐘）</strong>：開賽前 1.25 小時（首發公布階段），盤口淨利將單段式下調 20% 並收斂高倍冷門紅利（下限 1.01x），P08 與血月 All-in 皆以此調整後基底疊加；<strong>提早於 75 分鐘前下注可鎖定原價</strong>，核動力盲盒維持原價豁免。
+              </p>
+              <p className="text-zinc-400">
                 • <strong>防套利與鎖盤鐵律</strong>：同一場賽事僅能押注單一方向（允許同方向手動加注，但<strong>禁止對核動力盲盒場次手動加注</strong>）；且<strong>開賽時間一到即鎖盤</strong>，無法再下注或抽盲盒。
               </p>
               <p className="text-zinc-400">
