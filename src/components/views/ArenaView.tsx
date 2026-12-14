@@ -5,6 +5,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PropItem, PendingEffect, MatchEvent } from '@/types/casino';
+import { getChoiceLabel } from '@/utils/matchLabels';
 
 const LINEUP_WINDOW_SECONDS = 4500;
 const LINEUP_NET_MULTIPLIER = 0.8;
@@ -293,46 +294,50 @@ export const ArenaView: React.FC = () => {
           </DebouncedButton>
         </section>
 
-        {/* TOP FILTER BAR: ALL | DYNAMIC LEAGUES/CUPS | LAST 10 BETS */}
-        <section className="bg-black/40 border border-white/10 p-2 flex items-center gap-1.5 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveFilter('ALL')}
-            className={`px-2.5 py-1.5 text-[10px] uppercase tracking-wider shrink-0 border transition-colors ${
-              activeFilter === 'ALL'
-                ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 font-bold'
-                : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            [ ALL ({matches.length}) ]
-          </button>
-
-          {availableLeagues.map((lg) => (
+        {/* TOP FILTER BAR: [ALL + DYNAMIC LEAGUES] | FIXED LAST 10 BETS */}
+        <section className="bg-black/40 border border-white/10 p-2 flex items-center gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0">
             <button
-              key={lg}
               type="button"
-              onClick={() => setActiveFilter(lg)}
+              onClick={() => setActiveFilter('ALL')}
               className={`px-2.5 py-1.5 text-[10px] uppercase tracking-wider shrink-0 border transition-colors ${
-                activeFilter === lg
+                activeFilter === 'ALL'
                   ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 font-bold'
                   : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              [ {lg} ]
+              [ ALL ({matches.length}) ]
             </button>
-          ))}
 
-          <button
-            type="button"
-            onClick={() => setActiveFilter('LAST_10_BETS')}
-            className={`px-2.5 py-1.5 text-[10px] uppercase tracking-wider shrink-0 border transition-colors ml-auto ${
-              activeFilter === 'LAST_10_BETS'
-                ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-bold'
-                : 'bg-white/5 border-white/15 text-amber-400/80 hover:text-amber-300'
-            }`}
-          >
-            [ 📋 LAST_10_BETS ({myBets.length}) ]
-          </button>
+            {availableLeagues.map((lg) => (
+              <button
+                key={lg}
+                type="button"
+                onClick={() => setActiveFilter(lg)}
+                className={`px-2.5 py-1.5 text-[10px] uppercase tracking-wider shrink-0 border transition-colors ${
+                  activeFilter === lg
+                    ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 font-bold'
+                    : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                [ {lg} ]
+              </button>
+            ))}
+          </div>
+
+          <div className="shrink-0 pl-2 border-l border-white/15">
+            <button
+              type="button"
+              onClick={() => setActiveFilter('LAST_10_BETS')}
+              className={`px-2.5 py-1.5 text-[10px] uppercase tracking-wider shrink-0 border transition-colors ${
+                activeFilter === 'LAST_10_BETS'
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-bold'
+                  : 'bg-white/5 border-white/15 text-amber-400/80 hover:text-amber-300'
+              }`}
+            >
+              [ 📋 LAST_10_BETS ({myBets.length}) ]
+            </button>
+          </div>
         </section>
 
         {/* CENTER CONTENT SWITCHER: LAST_10_BETS VIEW vs LIVE ORACLE MARKETS */}
@@ -397,7 +402,7 @@ export const ArenaView: React.FC = () => {
                         <span>
                           PICK:{' '}
                           <strong className="text-white">
-                            {bet.choice === 'A' ? 'HOME (A)' : bet.choice === 'B' ? 'DRAW (B)' : 'AWAY (C)'}
+                            {getChoiceLabel(bet.event_title, bet.choice)}
                           </strong>{' '}
                           @ <strong className="text-amber-300">{bet.locked_odds}x</strong>
                         </span>
@@ -462,6 +467,7 @@ export const ArenaView: React.FC = () => {
               </div>
             ) : (
               filteredMatches.map((match: MatchEvent) => {
+                const matchTitle = match.clean_title || match.title;
                 const isBoosted = Boolean(match.is_p08_boosted);
                 const inLineupWindow = isMatchInLineupWindow(match, nowMs);
                 const isThisMatchSelected = selectedMatchId === match.event_id;
@@ -478,7 +484,6 @@ export const ArenaView: React.FC = () => {
                     setSelectedMatchId(match.event_id);
                     setSelectedChoice(choice);
                     setIsAllIn(false);
-                    if (!betAmountStr) setBetAmountStr('10000');
                   }
                 };
 
@@ -512,8 +517,11 @@ export const ArenaView: React.FC = () => {
                             [🎁 BOX_LOCKED]
                           </span>
                         ) : !isBoosted && lockedSide ? (
-                          <span className="text-[9px] text-emerald-400">
-                            [LOCKED: {lockedSide}]
+                          <span
+                            className="text-[9px] text-emerald-400 max-w-[140px] truncate inline-block align-bottom"
+                            title={`LOCKED: ${getChoiceLabel(matchTitle, lockedSide)}`}
+                          >
+                            [LOCKED: {getChoiceLabel(matchTitle, lockedSide)}]
                           </span>
                         ) : null}
                       </div>
@@ -530,9 +538,9 @@ export const ArenaView: React.FC = () => {
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
-                          { code: 'A', label: 'HOME (A)' },
-                          { code: 'B', label: 'DRAW (B)' },
-                          { code: 'C', label: 'AWAY (C)' },
+                          { code: 'A', label: getChoiceLabel(matchTitle, 'A') },
+                          { code: 'B', label: 'DRAW' },
+                          { code: 'C', label: getChoiceLabel(matchTitle, 'C') },
                         ] as const
                       ).map((opt) => {
                         const { activeOdds, normalOdds } = getDisplayOddsForChoice(
@@ -565,7 +573,8 @@ export const ArenaView: React.FC = () => {
                               <div className="absolute -top-1 -right-1 w-2 h-2 bg-emerald-400"></div>
                             )}
                             <div
-                              className={`text-[9px] uppercase tracking-wider ${
+                              title={opt.label}
+                              className={`text-[9px] uppercase tracking-wider truncate ${
                                 isPicked ? 'text-emerald-300 font-bold' : 'text-zinc-400'
                               }`}
                             >
@@ -600,21 +609,21 @@ export const ArenaView: React.FC = () => {
                         onSubmit={(e) => e.preventDefault()}
                         className="bg-zinc-950/90 border border-white/15 p-3 space-y-2.5 mt-2"
                       >
-                        <div className="flex items-center justify-between text-[10px] text-zinc-400">
-                          <span>
-                            // STAKE_ALLOCATION [{selectedChoice}] @{' '}
+                        <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
+                          <span className="truncate">
+                            // STAKE_ALLOCATION [{getChoiceLabel(matchTitle, selectedChoice)}] @{' '}
                             <strong className="text-emerald-400">
                               {betPreview.effectiveOdds.toFixed(2)}x
                             </strong>
                           </span>
-                          <span className="text-zinc-300">
+                          <span className="text-zinc-300 shrink-0">
                             BAL: $ {bankAmount.toLocaleString()}
                           </span>
                         </div>
 
-                        {/* Input & All-in Row */}
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 bg-zinc-900 border border-white/20 px-3 py-2 flex items-center justify-between">
+                        {/* Stake Input & Quick Percentage Buttons */}
+                        <div className="space-y-2">
+                          <div className="bg-zinc-900 border border-white/20 px-3 py-2 flex items-center justify-between">
                             <span className="text-zinc-500 text-xs">$</span>
                             <input
                               type="number"
@@ -628,20 +637,50 @@ export const ArenaView: React.FC = () => {
                               className="w-full bg-transparent text-right text-xs text-zinc-100 font-bold focus:outline-none"
                             />
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsAllIn(true);
-                              setBetAmountStr(String(bankAmount));
-                            }}
-                            className={`px-3 py-2 text-[10px] uppercase font-semibold shrink-0 border transition-colors ${
-                              isAllIn
-                                ? 'bg-rose-500/25 border-rose-500 text-rose-300 font-bold'
-                                : 'bg-white/5 hover:bg-white/10 border-white/20 text-zinc-200'
-                            }`}
-                          >
-                            [ 🔥 ALL-IN ]
-                          </button>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {([0.25, 0.5, 0.75] as const).map((pct) => {
+                              const pctAmt = Math.floor(bankAmount * pct);
+                              const isPctActive =
+                                !isAllIn && pctAmt > 0 && betAmountStr === String(pctAmt);
+                              return (
+                                <button
+                                  key={pct}
+                                  type="button"
+                                  disabled={bankAmount <= 0}
+                                  onClick={() => {
+                                    setIsAllIn(false);
+                                    setBetAmountStr(pctAmt > 0 ? String(pctAmt) : '');
+                                  }}
+                                  className={`py-1.5 text-[10px] uppercase font-semibold border transition-colors ${
+                                    bankAmount <= 0
+                                      ? 'bg-zinc-950/50 border-white/5 text-zinc-600 cursor-not-allowed'
+                                      : isPctActive
+                                      ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 font-bold'
+                                      : 'bg-white/5 hover:bg-white/10 border-white/20 text-zinc-200'
+                                  }`}
+                                >
+                                  {Math.round(pct * 100)}%
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              disabled={bankAmount <= 0}
+                              onClick={() => {
+                                setIsAllIn(true);
+                                setBetAmountStr(String(bankAmount));
+                              }}
+                              className={`py-1.5 text-[10px] uppercase font-semibold border transition-colors ${
+                                bankAmount <= 0
+                                  ? 'bg-zinc-950/50 border-white/5 text-zinc-600 cursor-not-allowed'
+                                  : isAllIn
+                                  ? 'bg-rose-500/25 border-rose-500 text-rose-300 font-bold'
+                                  : 'bg-white/5 hover:bg-white/10 border-white/20 text-zinc-200'
+                              }`}
+                            >
+                              [ 🔥 ALL-IN ]
+                            </button>
+                          </div>
                         </div>
 
                         {/* Expected Income & Expected Net Dual Preview */}
@@ -678,6 +717,8 @@ export const ArenaView: React.FC = () => {
                             );
                             setSelectedMatchId(null);
                             setSelectedChoice(null);
+                            setBetAmountStr('');
+                            setIsAllIn(false);
                           }}
                           className="w-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/80 text-emerald-300 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2"
                         >

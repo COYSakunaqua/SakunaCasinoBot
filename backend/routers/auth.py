@@ -336,7 +336,7 @@ async def login_existing_agent(req: PinLoginRequest):
     if not matched_user:
         raise HTTPException(
             status_code=401,
-            detail="找不到對應此 4 位數 PIN 碼的帳號！若你是首次遊玩，請切換至「FIRST-TIME START」。",
+            detail="找不到對應此 4 位數 PIN 碼的帳號！若你是首次遊玩，請切換至「START UP」。",
         )
 
     app_uuid = matched_user["app_uuid"]

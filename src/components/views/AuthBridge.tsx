@@ -37,7 +37,7 @@ export const AuthBridge: React.FC = () => {
               : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          FIRST-TIME START
+          START UP
         </button>
         <button
           type="button"
@@ -60,10 +60,14 @@ export const AuthBridge: React.FC = () => {
         <section className="bg-black/60 backdrop-blur-md border border-white/15 border-l-2 border-l-emerald-500 p-5 space-y-4">
           <div className="space-y-1 border-b border-white/10 pb-3">
             <div className="text-xs font-bold text-zinc-100">
-              FIRST-TIME REGISTRATION
+              REGISTRATION
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              設定公開代號與 4 位數個人 PIN 碼。舊 Discord 玩家請輸入專屬 4 位數創世碼；<strong className="text-amber-300">全新玩家請直接輸入 0000 (VIP 1 + $0 起步)</strong>。
+              設定公開名稱與 4 位數個人 PIN 碼。
+              <br />
+              舊 Discord 玩家請輸入專屬 4 位數代號
+              <br />
+              <strong className="text-amber-300">全新玩家請輸入 0000。</strong>
             </p>
           </div>
 
@@ -84,14 +88,14 @@ export const AuthBridge: React.FC = () => {
                     pinInputRef.current?.focus();
                   }
                 }}
-                placeholder="e.g. COYSakuna"
+                placeholder="e.g. CasinOYS"
                 className="w-full bg-zinc-900 border border-white/20 px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:border-emerald-500"
               />
             </div>
 
             <div className="space-y-1">
               <label className="text-[9px] uppercase tracking-widest text-zinc-400">
-                2. YOUR 4-DIGIT LOGIN PIN (NUMBERS ONLY)
+                2. YOUR 4-DIGIT PIN (NUMBERS ONLY)
               </label>
               <input
                 ref={pinInputRef}
@@ -115,7 +119,7 @@ export const AuthBridge: React.FC = () => {
 
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[9px] uppercase tracking-widest">
-                <span className="text-zinc-400">3. 4-DIGIT GENESIS CODE</span>
+                <span className="text-zinc-400">3. 4-DIGIT CODE</span>
                 <button
                   type="button"
                   onClick={() => setBindCode('0000')}
@@ -148,9 +152,9 @@ export const AuthBridge: React.FC = () => {
               onAsyncClick={() =>
                 bindAccount(bindCode, username.trim(), pin)
               }
-              className="w-full py-3 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500 text-emerald-300 text-xs font-bold uppercase tracking-widest"
+              className="w-full py-3 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500 text-emerald-300 text-xs font-bold tracking-widest"
             >
-              START PLAYING &gt;&gt;
+              ENTER CasinOYS!
             </DebouncedButton>
           </form>
         </section>
@@ -159,10 +163,10 @@ export const AuthBridge: React.FC = () => {
         <section className="bg-black/60 backdrop-blur-md border border-white/15 border-l-2 border-l-emerald-500 p-5 space-y-4">
           <div className="space-y-1 border-b border-white/10 pb-3">
             <div className="text-xs font-bold text-zinc-100">
-              4-DIGIT PIN LOGIN
+              4-DIGIT PIN
             </div>
             <p className="text-[11px] text-zinc-400">
-              無需輸入代號，直接輸入你的 4 位數個人 PIN 碼即可進入。
+              輸入你的 4 位數個人 PIN 碼即可進入。
             </p>
           </div>
 
@@ -191,7 +195,7 @@ export const AuthBridge: React.FC = () => {
               onAsyncClick={() => loginWithPin(pin)}
               className="w-full py-3 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500 text-emerald-300 text-xs font-bold uppercase tracking-widest"
             >
-              ENTER BANK &gt;&gt;
+              BACK TO BANK &gt;&gt;
             </DebouncedButton>
           </form>
         </section>

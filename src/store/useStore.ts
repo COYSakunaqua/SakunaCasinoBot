@@ -14,6 +14,7 @@ import {
   MatchEvent,
   ActiveBet,
 } from '../types/casino';
+import { getChoiceLabel } from '@/utils/matchLabels';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || '/api';
 
@@ -388,7 +389,7 @@ export const useStore = create<CasinoStore>((set, get) => {
         const res = await api.post('/betting/mystery_box');
         await get().fetchAllData();
         showToast(
-          `盲盒開啟！命中【${res.data.event_title}】選項 ${res.data.choice} (${res.data.final_odds}x)`,
+          `盲盒開啟！命中【${res.data.event_title}】${getChoiceLabel(res.data.event_title, res.data.choice)} (${res.data.final_odds}x)`,
           'success'
         );
         return res.data;

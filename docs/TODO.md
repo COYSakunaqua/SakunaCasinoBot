@@ -57,3 +57,23 @@
   * 說明：已於 [betting.py](file:///c:/Users/okop6/SakunaBot/backend/routers/betting.py) 實作開賽前 75 分鐘（`4500` 秒）單段式降賠（淨利潤 $\times 0.80$ 並搭配冷門抑制係數，下限鎖定 `1.01x`；核動力盲盒豁免），並於 [ArenaView.tsx](file:///c:/Users/okop6/SakunaBot/src/components/views/ArenaView.tsx) 顯示「首發名單階段・賠率已下調」警示條與原價劃線對照。
 * **[x] 瀏覽器直接安裝 App（PWA 化）**
   * 說明：已完成 [manifest.json](file:///c:/Users/okop6/SakunaBot/public/manifest.json)、[sw.js](file:///c:/Users/okop6/SakunaBot/public/sw.js)（`/api/*` 嚴格直連不快取）、`public/icons/` PNG 圖示、[layout.tsx](file:///c:/Users/okop6/SakunaBot/src/app/layout.tsx) PWA Metadata 設定與 [PwaInstallPrompt.tsx](file:///c:/Users/okop6/SakunaBot/src/components/PwaInstallPrompt.tsx)（支援 Android/桌面一鍵安裝與 iOS Safari 加入主畫面指引）。
+* **[x] 下注選項與歷史紀錄改為顯示球隊名稱（取代 A/B/C）**
+  * 說明：已新增 [matchLabels.ts](file:///c:/Users/okop6/SakunaBot/src/utils/matchLabels.ts) 解析賽事主客隊名，並同步更新 [ArenaView.tsx](file:///c:/Users/okop6/SakunaBot/src/components/views/ArenaView.tsx)（賠率按鈕、鎖定標籤、下注抽屜、歷史紀錄）與 [useStore.ts](file:///c:/Users/okop6/SakunaBot/src/store/useStore.ts)（盲盒開獎通知）；和局暫維持 `DRAW`。
+* **[x] 移除預設下注金額 `10000` 並新增比例快捷鍵**
+  * 說明：已於 [ArenaView.tsx](file:///c:/Users/okop6/SakunaBot/src/components/views/ArenaView.tsx) 移除點選選項時自動預填 `10000` 的邏輯，並新增 `25%`、`50%`、`75%` 搭配 `ALL-IN` 快捷按鈕列。
+* **[x] 將 `LAST_10_BETS` 移出聯賽清單並固定於右側**
+  * 說明：已將 [ArenaView.tsx](file:///c:/Users/okop6/SakunaBot/src/components/views/ArenaView.tsx) 頂部篩選列拆分為左側可橫向捲動的聯賽清單與右側常駐固定的 `LAST_10_BETS` 按鈕。
+* **[ ] 全站 UI 文案校對與修正（取代 AI 生硬用詞）**
+  * 說明：逐頁修正主畫面文案（取代隨機生成的 AI 術語，改為符合玩家語感的指定用詞）。
+    * [x] 登入／註冊頁（`AuthBridge.tsx`）
+    * [ ] 全域框架（Header / Bottom Nav / PWA 提示）
+    * [ ] `RANK` 頁（`RankView.tsx`）
+    * [ ] `BANK` 頁（`BankView.tsx`）
+    * [ ] `ARENA` 頁（`ArenaView.tsx`）
+    * [ ] `TREES` 頁（`TreesView.tsx`）
+* **[ ] 延伸文案校對與修正（後續處理）**
+  * 說明：待主畫面 UI 文案完成後再處理以下區塊：
+    * 道具名稱與效果說明（`backend/routers/props.py`、`TacticalManualModal.tsx`）
+    * `[?]` 說明書內文（`TacticalManualModal.tsx`）
+    * Toast 與後端錯誤／成功提示訊息（`useStore.ts`、`backend/routers/*.py`）
+    * Admin 面板（`src/app/page.tsx`）
