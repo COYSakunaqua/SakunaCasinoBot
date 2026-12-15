@@ -10,7 +10,7 @@
 * **[x] 確認涓滴效應 (Trickle-down) 階梯金額方向**
   * 定案：維持現行 `backend/routers/economy.py` 設計 `tiers = [(1, 10000), (2, 20000), (3, 30000)]`（VIP 1 拿 $\$10,000$、VIP 2 拿 $\$20,000$、VIP 3 拿 $\$30,000$）。
 * **[x] Production 安全後門環境變數鎖死**
-  * 說明：已確保 [dependencies.py](file:///c:/Users/okop6/SakunaBot/backend/utils/dependencies.py) 的 `DEV_UAT_TOKEN` 字串後門受 `ENV != "production"` 鎖死（Production 回傳 401）；已於 [internal.py](file:///c:/Users/okop6/SakunaBot/backend/routers/internal.py) 建立 `PRODUCTION_ALLOWED_ADMIN_ACTIONS` 白名單，在 Production 環境下全面禁用測試作弊指令（`TWEAK_SELF`、`GRANT_PROP`、`SEED_MOCK_MATCHES`、`CLEAR_BELT_AND_COOLDOWNS`、`FUND_TREASURY`、`TEST_WEEKLY_PODIUM` 均回傳 403），僅保留合法維運指令（`REVERT_EVENT`、`RESPEC_ALL`、`FETCH_LIVE_MATCHES`、`TOGGLE_BLOOD_MOON`、`FORCE_SETTLE_EVENT`）。
+  * 說明：已確保 [dependencies.py](file:///c:/Users/okop6/SakunaBot/backend/utils/dependencies.py) 的 `DEV_UAT_TOKEN` 字串後門受 `ENV != "production"` 鎖死（Production 回傳 401）；`Mastermind` Admin 面板（[internal.py](file:///c:/Users/okop6/SakunaBot/backend/routers/internal.py)）受 `UAT_MASTER_PIN` 與管理員 JWT 驗證保護，並已依測試需求於 Production 環境全面解鎖所有 Admin 管理與沙盒測試指令。
 * **[x] 清理 `backend/main.py` 標題版本號**
   * 說明：已將 `FastAPI(title="CasinOYS V5 Backend")` 更新為 `FastAPI(title="CasinOYS V6.5 Backend")`。
 * **[x] 全系統邊界測試 (QA & Boundary Tests)**
@@ -42,6 +42,23 @@
   * 說明：已部署 Next.js 14.2.15 至 `https://casinoys.vercel.app`，設定環境變數 `BACKEND_URL` 指向 Render 後端網址；實測首頁 `200`、`/api/health` Rewrite 代理 `200`、`/api/betting/matches` 連通 Supabase 回傳 `200`。
 * **[x] 設定 GitHub Actions Cron 定時排程**
   * 說明：已建立 [daily-settlement.yml](file:///c:/Users/okop6/SakunaBot/.github/workflows/daily-settlement.yml) 於 `main` 分支（每日 **07:00 HKT** / UTC `23:00`），內建 `/api/health` 喚醒重試後發送 `POST /api/internal/daily_settlement`（帶 `x-cron-secret` Header）。
+
+---
+
+## 🔵 P2.5：Beta 上線前深度測試與穩定性驗證 (Pre-Beta QA & Observability)
+
+* **[ ] A. Production 環境變數與外部依賴啟動健檢（Live Config & Oracle Health Check）**
+  * 說明：檢查 Render 環境變數格式（防止貼上時產生頭尾空白或開頭誤植 `=`）；提供受 `CRON_SECRET` 保護的線上診斷端點／Smoke Test 腳本，實測 Production 環境下 Supabase 讀寫、API-Football 與 The Odds API 金鑰有效性及剩餘配額。
+* **[ ] B. 真實線上端到端結算閉環演練（Production E2E Settlement Drill）**
+  * 說明：於正式環境實際跑過完整閉環：`FETCH_LIVE_MATCHES` → 測試標準下注、盲盒、`P08` 強化、`P01` 吸血與血月狀態 → 手動觸發 GitHub Actions `workflow_dispatch` → 核對回傳 `summary` JSON、`Bets` 狀態與 `Transactions` 帳本。
+* **[ ] C. 外部依賴故障與降級測試（Chaos & Fallback Testing）**
+  * 說明：驗證當 API-Football 金鑰無效、逾時或超過免費方案日期限制時，`auto_settle_pending_events()` 是否確實輸出明確警告並無縫切換 The Odds API `/scores` 補結算；測試 Render Free Tier 冷啟動喚醒時前端首屏與排程逾時表現。
+* **[ ] D. 排程冪等性與時間邊界測試（Cron Idempotency & Edge Timing）**
+  * 說明：驗證同日重複觸發 `POST /api/internal/daily_settlement` 不會重複派彩（CAS 驗證）、不重複發放週冠獎勵、亦不會重複扣國庫觸發血月；實測賽前 75 分鐘降賠與開賽鎖盤在 UTC/HKT 邊界下的精準切換。
+* **[ ] E. 真實裝置與 PWA 跨平台人工走查（Real-Device Walkthrough）**
+  * 說明：於 iOS Safari、Android Chrome 與桌面瀏覽器走查完整玩家旅程（創世金鑰登入、新手 `'0000'` 入口、每日簽到、下注、盲盒、戰術腰帶道具、PWA 安裝與 [sw.js](file:///c:/Users/okop6/SakunaBot/public/sw.js) 更新後不快取舊版 `/api/*` 回應）。
+* **[ ] F. 自動化失敗告警機制（Observability & Alerting）**
+  * 說明：當 `daily_settlement` 回傳 `error != null`、出現未解析賽事 `unresolved_event_ids` 或 GitHub Actions workflow 失敗時，自動推播告警通知（例如 Discord Webhook），確保異常能即時發現。
 
 ---
 

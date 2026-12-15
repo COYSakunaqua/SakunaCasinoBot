@@ -72,15 +72,6 @@ DEFAULT_TALENTS = {
 BETTING_ONLY_INCOME_TYPES = {"bet_win"}
 BETTING_ONLY_OUTCOME_TYPES = {"bet_place", "mystery_box", "revert_win"}
 
-PRODUCTION_ALLOWED_ADMIN_ACTIONS = {
-    "REVERT_EVENT",
-    "RESPEC_ALL",
-    "FETCH_LIVE_MATCHES",
-    "SETTLE_LIVE_MATCHES",
-    "TOGGLE_BLOOD_MOON",
-    "FORCE_SETTLE_EVENT",
-}
-
 class RevertRequest(BaseModel):
     event_id: Union[int, str]
 
@@ -1114,12 +1105,6 @@ async def execute_mastermind_admin_action(
 
     act = req.action.upper().strip()
     payload = req.payload or {}
-
-    if is_production() and act not in PRODUCTION_ALLOWED_ADMIN_ACTIONS:
-        raise HTTPException(
-            status_code=403,
-            detail=f"指令 {act} 在 Production 環境下已強制禁用。",
-        )
 
     # 1. 退水 / 賽事結算無損倒帶 (Revert / Refund Event)
     if act == "REVERT_EVENT":
