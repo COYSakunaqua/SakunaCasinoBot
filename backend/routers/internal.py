@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Union, Dict, Any
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from backend.utils.dependencies import get_current_user, is_production, supabase, UAT_MOCK_UUID
@@ -59,6 +59,7 @@ SPORT_TO_LEAGUE_TAG = {
 }
 
 TARGET_SPORTS = list(SPORT_TO_LEAGUE_TAG.keys())
+LEAGUE_TAG_TO_SPORT = {tag: sport for sport, tag in SPORT_TO_LEAGUE_TAG.items()}
 
 DEFAULT_TALENTS = {
     "normal": 50.0,
@@ -75,6 +76,7 @@ PRODUCTION_ALLOWED_ADMIN_ACTIONS = {
     "REVERT_EVENT",
     "RESPEC_ALL",
     "FETCH_LIVE_MATCHES",
+    "SETTLE_LIVE_MATCHES",
     "TOGGLE_BLOOD_MOON",
     "FORCE_SETTLE_EVENT",
 }
@@ -658,6 +660,7 @@ async def resolve_match_winner(event: dict, api_football_fixtures: list) -> Opti
 
 async def fetch_api_football_finished_fixtures() -> list:
     if not API_FOOTBALL_KEY:
+        print("⚠️ [Oracle Settler] 未設定 API_FOOTBALL_KEY，跳過 API-Football 查詢。")
         return []
 
     now_utc = datetime.now(timezone.utc)
@@ -669,7 +672,7 @@ async def fetch_api_football_finished_fixtures() -> list:
     all_fixtures = []
     headers = {"x-apisports-key": API_FOOTBALL_KEY}
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with httpx.AsyncClient(timeout=30.0) as client:
         for d_str in dates_to_check:
             try:
                 resp = await client.get(
@@ -678,18 +681,173 @@ async def fetch_api_football_finished_fixtures() -> list:
                     params={"date": d_str},
                 )
                 if resp.status_code == 200:
-                    data = resp.json().get("response") or []
+                    payload = resp.json()
+                    errors = payload.get("errors")
+                    if errors:
+                        print(f"⚠️ [Oracle Settler] API-Football {d_str} 回傳錯誤: {errors}")
+                    data = payload.get("response") or []
                     finished = [
                         f for f in data
                         if ((f.get("fixture") or {}).get("status") or {}).get("short") in ("FT", "AET", "PEN")
                     ]
                     all_fixtures.extend(finished)
+                else:
+                    print(f"⚠️ [Oracle Settler] API-Football {d_str} HTTP {resp.status_code}")
             except Exception as e:
                 print(f"⚠️ [Oracle Settler] API-Football 查詢 {d_str} 失敗: {e}")
 
     return all_fixtures
 
-async def run_settlement_engine():
+async def fetch_odds_api_completed_scores(sport_keys: set[str]) -> list[dict]:
+    """備援預言機：查詢 The Odds API 最近 3 天已完賽比分。"""
+    if not ODDS_API_KEY or not sport_keys:
+        if not ODDS_API_KEY and sport_keys:
+            print("⚠️ [Oracle Fallback] 未設定 ODDS_API_KEY，跳過 The Odds API 比分備援。")
+        return []
+
+    completed_matches: list[dict] = []
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        for sport in sorted(sport_keys):
+            url = f"https://api.the-odds-api.com/v4/sports/{sport}/scores"
+            params = {
+                "apiKey": ODDS_API_KEY,
+                "daysFrom": 3,
+                "dateFormat": "unix",
+            }
+            try:
+                resp = await client.get(url, params=params)
+                if resp.status_code != 200:
+                    print(f"⚠️ [Oracle Fallback] The Odds API {sport} HTTP {resp.status_code}")
+                    continue
+                matches = resp.json() or []
+                for m in matches:
+                    if m.get("completed") is True and m.get("scores"):
+                        completed_matches.append(m)
+            except Exception as e:
+                print(f"⚠️ [Oracle Fallback] The Odds API 查詢 {sport} 失敗: {e}")
+            await asyncio.sleep(0.1)
+
+    return completed_matches
+
+def _extract_scores_winner(match: dict) -> Optional[str]:
+    home_team = match.get("home_team") or ""
+    away_team = match.get("away_team") or ""
+    scores = match.get("scores") or []
+    score_map: Dict[str, int] = {}
+    for entry in scores:
+        name = entry.get("name")
+        val = entry.get("score")
+        if name is None or val is None:
+            continue
+        try:
+            score_map[name] = int(val)
+        except (TypeError, ValueError):
+            continue
+
+    home_score = score_map.get(home_team)
+    away_score = score_map.get(away_team)
+    if home_score is None or away_score is None:
+        return None
+    if home_score > away_score:
+        return "A"
+    if home_score == away_score:
+        return "B"
+    return "C"
+
+def resolve_match_winner_from_odds_api(event: dict, odds_scores: list[dict]) -> Optional[str]:
+    """從 The Odds API completed scores 解析賽事勝方 ('A'/'B'/'C')。"""
+    creator_id = event.get("creator_id")
+    if creator_id:
+        for m in odds_scores:
+            if m.get("id") == creator_id:
+                winner = _extract_scores_winner(m)
+                if winner:
+                    return winner
+
+    title = event.get("title", "")
+    ev_ts = event.get("commence_time")
+    for m in odds_scores:
+        m_ts = m.get("commence_time")
+        if ev_ts is not None and m_ts is not None:
+            if abs(int(m_ts) - int(ev_ts)) > 36 * 3600:
+                continue
+        if _teams_match(title, m.get("home_team", ""), m.get("away_team", "")):
+            winner = _extract_scores_winner(m)
+            if winner:
+                return winner
+    return None
+
+async def auto_settle_pending_events() -> dict:
+    """自動結算所有已開賽超過 105 分鐘 (6300s) 的待結算賽事（API-Football 為主、The Odds API 為備援）。"""
+    now_ts = int(time.time())
+    pending_events_resp = supabase.table("Events").select("*").eq("status", 0).execute()
+    pending_events = getattr(pending_events_resp, "data", []) if pending_events_resp else []
+
+    settle_candidates = [
+        ev for ev in pending_events
+        if ev.get("commence_time") and (now_ts - int(ev["commence_time"])) >= 6300
+    ]
+
+    if not settle_candidates:
+        return {
+            "candidates": 0,
+            "settled_events": 0,
+            "settled_bets": 0,
+            "unresolved_event_ids": [],
+            "api_football_fixtures": 0,
+            "odds_api_fallback_used": False,
+        }
+
+    finished_fixtures = await fetch_api_football_finished_fixtures()
+    settled_events_count = 0
+    total_settled_bets = 0
+    unresolved: list[dict] = []
+
+    for event in settle_candidates:
+        event_id = int(event["event_id"])
+        win_choice = await resolve_match_winner(event, finished_fixtures)
+        if not win_choice:
+            unresolved.append(event)
+            continue
+        settled_bets = await settle_single_event_by_choice(event_id, win_choice)
+        settled_events_count += 1
+        total_settled_bets += settled_bets
+        await asyncio.sleep(0.1)
+
+    remaining_ids: list[int] = []
+    odds_api_fallback_used = False
+    if unresolved:
+        odds_api_fallback_used = True
+        needed_sports: set[str] = set()
+        for ev in unresolved:
+            m = re.match(r"^\[([A-Z0-9_]+)\]", (ev.get("title") or "").strip())
+            if m and m.group(1) in LEAGUE_TAG_TO_SPORT:
+                needed_sports.add(LEAGUE_TAG_TO_SPORT[m.group(1)])
+        if not needed_sports:
+            needed_sports = set(TARGET_SPORTS)
+
+        odds_scores = await fetch_odds_api_completed_scores(needed_sports)
+        for event in unresolved:
+            event_id = int(event["event_id"])
+            win_choice = resolve_match_winner_from_odds_api(event, odds_scores)
+            if not win_choice:
+                remaining_ids.append(event_id)
+                continue
+            settled_bets = await settle_single_event_by_choice(event_id, win_choice)
+            settled_events_count += 1
+            total_settled_bets += settled_bets
+            await asyncio.sleep(0.1)
+
+    return {
+        "candidates": len(settle_candidates),
+        "settled_events": settled_events_count,
+        "settled_bets": total_settled_bets,
+        "unresolved_event_ids": remaining_ids,
+        "api_football_fixtures": len(finished_fixtures),
+        "odds_api_fallback_used": odds_api_fallback_used,
+    }
+
+async def run_settlement_engine() -> dict:
     try:
         await process_matured_vaults()
         await discard_all_expired_p10_spy_glasses()
@@ -699,28 +857,12 @@ async def run_settlement_engine():
         now_hkt = datetime.now(HKT)
         now_ts = int(time.time())
 
-        pending_events_resp = supabase.table("Events").select("*").eq("status", 0).execute()
-        pending_events = getattr(pending_events_resp, "data", []) if pending_events_resp else []
-
-        settle_candidates = [
-            ev for ev in pending_events
-            if ev.get("commence_time") and (now_ts - int(ev["commence_time"])) >= 6300
-        ]
-
-        if settle_candidates:
-            finished_fixtures = await fetch_api_football_finished_fixtures()
-            for event in settle_candidates:
-                event_id = int(event["event_id"])
-                win_choice = await resolve_match_winner(event, finished_fixtures)
-                if not win_choice:
-                    continue
-                await settle_single_event_by_choice(event_id, win_choice)
-                await asyncio.sleep(0.1)
+        settle_summary = await auto_settle_pending_events()
 
         if now_hkt.weekday() == 0 and now_hkt.hour >= 7:
             await process_weekly_championship_rewards()
 
-        await fetch_and_open_matches()
+        opened_count = await fetch_and_open_matches()
 
         state_res = supabase.table("System_State").select("*").eq("id", 1).maybe_single().execute()
         sys_state = getattr(state_res, "data", None) if state_res else None
@@ -770,8 +912,21 @@ async def run_settlement_engine():
                     "updated_at": now_utc.isoformat(),
                 }).eq("id", 1).execute()
 
+        return {
+            "settlement": settle_summary,
+            "new_matches_opened": opened_count,
+            "blood_moon_active": is_blood_moon_active(),
+            "error": None,
+        }
+
     except Exception as e:
         print(f"🚨 [Settlement Engine Fatal Error] 結算引擎發生異常: {e}")
+        return {
+            "settlement": None,
+            "new_matches_opened": 0,
+            "blood_moon_active": is_blood_moon_active(),
+            "error": str(e),
+        }
 
 async def _execute_revert_by_event_id(target_event_id: int) -> dict:
     event_str = str(target_event_id)
@@ -891,16 +1046,16 @@ async def _execute_respec_all_players() -> dict:
 
 @router.post("/daily_settlement")
 async def execute_daily_settlement(
-    background_tasks: BackgroundTasks,
     x_cron_secret: str = Header(None),
 ):
     if x_cron_secret != CRON_SECRET:
         raise HTTPException(status_code=401, detail="Unauthorized Cron Trigger")
 
-    background_tasks.add_task(run_settlement_engine)
+    summary = await run_settlement_engine()
     return {
-        "status": "success",
-        "message": "07:00 HKT Dual-Oracle Settlement, Weekly Podium Engine & Blood Moon started.",
+        "status": "error" if summary.get("error") else "success",
+        "message": "07:00 HKT Dual-Oracle Settlement, Weekly Podium Engine & Blood Moon completed.",
+        "summary": summary,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -1106,10 +1261,21 @@ async def execute_mastermind_admin_action(
         )
         return {"message": "🏦 已向國庫注入 $200,000 測試資金！"}
 
-    # 10. 一鍵觸發真實 API 抓盤 / 週冠結算測試
+    # 10. 一鍵觸發真實 API 抓盤 / 自動結算 / 週冠結算測試
     elif act == "FETCH_LIVE_MATCHES":
         cnt = await fetch_and_open_matches()
         return {"message": f"📡 真實預言機抓盤完成，新增 {cnt} 場賽事！"}
+
+    elif act == "SETTLE_LIVE_MATCHES":
+        res = await auto_settle_pending_events()
+        unresolved_cnt = len(res.get("unresolved_event_ids") or [])
+        return {
+            "message": (
+                f"⚖️ 自動結算完成：已結算 {res['settled_events']}/{res['candidates']} 場賽事"
+                f"（處理 {res['settled_bets']} 筆注單），尚餘 {unresolved_cnt} 場未解析。"
+            ),
+            "summary": res,
+        }
 
     elif act == "TEST_WEEKLY_PODIUM":
         await process_weekly_championship_rewards(force_current_week=True)

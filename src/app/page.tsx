@@ -225,6 +225,13 @@ export default function HomePage() {
                   </DebouncedButton>
                 </div>
 
+                <DebouncedButton
+                  onAsyncClick={() => adminExecute('SETTLE_LIVE_MATCHES')}
+                  className="w-full py-1.5 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold"
+                >
+                  [ ⚖️ AUTO-SETTLE FINISHED ]
+                </DebouncedButton>
+
                 <div className="flex items-center gap-1.5 pt-1">
                   <select
                     value={settleEventId}
