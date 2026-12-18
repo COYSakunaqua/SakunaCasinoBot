@@ -4,6 +4,16 @@
 
 ---
 
+## [V6.5.1] — Pre-Release Polish & UX 優化
+* **經濟與管理決策定案**：
+  * 涓滴效應 (Trickle-down) 階梯金額維持 `VIP 1 = $10,000 / VIP 2 = $20,000 / VIP 3 = $30,000`。
+  * `glory_points <= 0` 舊玩家創世保底統一獲得 `VIP 2 + $5,000 + 1 TP/PP`。
+  * Production 環境依測試需求保留 `Mastermind` Admin 面板完整管理與沙盒指令（受 `UAT_MASTER_PIN` 與管理員 JWT / 權限驗證保護），`DEV_UAT_TOKEN` 字串後門於 Production 鎖死回傳 `401`。
+* **賽前 75 分鐘首發名單降賠**：於 [betting.py](file:///c:/Users/okop6/SakunaBot/backend/routers/betting.py) 實作開賽前 `4500` 秒單段式降賠（淨利潤 $\times 0.80$ 並搭配冷門抑制係數，下限鎖定 `1.01x`，核動力盲盒豁免），並於 [ArenaView.tsx](file:///c:/Users/okop6/SakunaBot/src/components/views/ArenaView.tsx) 顯示「首發名單階段・賠率已下調」警示條與原價劃線對照。
+* **PWA 化與安裝引導**：完成 [manifest.json](file:///c:/Users/okop6/SakunaBot/public/manifest.json)、[sw.js](file:///c:/Users/okop6/SakunaBot/public/sw.js)（`/api/*` 嚴格直連不快取）、`public/icons/` PNG 圖示、[layout.tsx](file:///c:/Users/okop6/SakunaBot/src/app/layout.tsx) PWA Metadata 與 [PwaInstallPrompt.tsx](file:///c:/Users/okop6/SakunaBot/src/components/PwaInstallPrompt.tsx)（Android / 桌面一鍵安裝與 iOS Safari 加入主畫面指引）。
+* **賽事與下注 UX 優化**：新增 [matchLabels.ts](file:///c:/Users/okop6/SakunaBot/src/utils/matchLabels.ts) 改以球隊名稱取代 `A/B/C` 顯示（和局維持 `DRAW`）；移除點選選項時預設預填下注金額 `10000` 並新增 `25%`、`50%`、`75%`、`ALL-IN` 快捷列；`LAST_10_BETS` 移出聯賽清單並常駐固定於右側；完成登入／註冊頁（`AuthBridge.tsx`）文案校對。
+* **全系統 QA 與創世遷移紀錄**：完成 6 大模組邊界測試、高併發 CAS 壓測、30/90 天總經模擬與前端 `npx tsc --noEmit` Zero Errors；完成全庫備份快照（`backups/pre_step5_snapshot_*.json`）與 8 組離線 4 位數 Burn-on-Use 創世金鑰生成（[genesis_migration.py](file:///c:/Users/okop6/SakunaBot/scripts/genesis_migration.py)、`backups/genesis_keys_*.csv`）。
+
 ## [V6.5] — 現行生產基準 (Production Live)
 * **登入與體驗升級**：實裝零摩擦 4 位數 PIN 登入（老玩家專屬創世金鑰 / 新玩家通用碼 `'0000'`，含 `glory_points <= 0` 舊玩家保底規則）；移除前端公開 Dev Bypass 按鈕，改為後端驗證 `UAT_MASTER_PIN` 並整合 Mastermind 專屬管理測試後台。
 * **每日經濟分拆**：將「每日資金簽到 (`/economy/daily`)」與「每日戰術補給 (`/economy/daily_supply`)」獨立分離。

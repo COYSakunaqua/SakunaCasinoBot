@@ -36,11 +36,33 @@ jobs:
         run: |
           BASE_URL="${BACKEND_URL%/}"
           echo "Triggering POST ${BASE_URL}/api/internal/daily_settlement ..."
-          curl --fail --silent --show-error \
+          RESP=$(curl --fail --silent --show-error \
             --max-time 120 \
             --retry 3 \
             --retry-delay 10 \
             -X POST \
             -H "x-cron-secret: ${CRON_SECRET}" \
-            "${BASE_URL}/api/internal/daily_settlement"
-          echo ""
+            "${BASE_URL}/api/internal/daily_settlement")
+          echo "$RESP"
+          STATUS=$(echo "$RESP" | python3 -c "import json,sys; print(json.load(sys.stdin).get('status', 'error'))")
+          if [ "$STATUS" = "error" ]; then
+            echo "ERROR: Settlement engine returned status=error"
+            exit 1
+          fi
+
+      - name: Notify Discord on workflow failure
+        if: failure()
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          if [ -z "$ALERT_WEBHOOK_URL" ]; then
+            echo "INFO: ALERT_WEBHOOK_URL secret is not set; skipping Discord failure notification."
+            exit 0
+          fi
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          PAYLOAD=$(RUN_URL="$RUN_URL" python3 -c "import json,os; print(json.dumps({'embeds': [{'title': '🚨 CasinOYS Daily Settlement Workflow Failed', 'description': 'GitHub Actions 每日結算排程執行失敗，請立即檢查紀錄。', 'color': 15158332, 'fields': [{'name': 'Workflow Run', 'value': os.environ['RUN_URL'], 'inline': False}]}]}))")
+          curl --fail --silent --show-error \
+            -X POST \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD" \
+            "$ALERT_WEBHOOK_URL"

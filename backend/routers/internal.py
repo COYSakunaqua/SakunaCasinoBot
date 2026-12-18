@@ -13,7 +13,13 @@ import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
-from backend.utils.dependencies import get_current_user, is_production, supabase, UAT_MOCK_UUID
+from backend.utils.dependencies import (
+    get_current_user,
+    inspect_env_config,
+    is_production,
+    supabase,
+    UAT_MOCK_UUID,
+)
 from backend.utils.ledger import (
     TREASURY_UUID,
     calculate_tax_rate,
@@ -46,6 +52,7 @@ if is_production() and CRON_SECRET == DEFAULT_CRON_SECRET:
 
 ODDS_API_KEY = os.getenv("ODDS_API_KEY", "")
 API_FOOTBALL_KEY = os.getenv("API_FOOTBALL_KEY", "")
+ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL", "").strip()
 
 SPORT_TO_LEAGUE_TAG = {
     "soccer_epl": "EPL",
@@ -1035,6 +1042,155 @@ async def _execute_respec_all_players() -> dict:
         "message": f"已完成全服 {respec_count} 名玩家的雙樹洗點與已消耗點數 (TP/PP) 全額退還！",
     }
 
+async def send_alert_webhook(
+    title: str,
+    description: str,
+    fields: Optional[list[dict]] = None,
+    color: int = 0xE74C3C,
+) -> bool:
+    """發送 Discord Webhook 異常告警通知；未設定或發送失敗時僅記錄警告、不拋出例外。"""
+    webhook_url = os.getenv("ALERT_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        return False
+
+    embed: Dict[str, Any] = {
+        "title": title,
+        "description": description,
+        "color": color,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    if fields:
+        embed["fields"] = fields
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(webhook_url, json={"embeds": [embed]})
+            if 200 <= resp.status_code < 300:
+                return True
+            print(f"⚠️ [Alert Webhook] Discord 回傳非 2xx 狀態碼: HTTP {resp.status_code}")
+            return False
+    except Exception as e:
+        print(f"⚠️ [Alert Webhook] 發送告警失敗: {e}")
+        return False
+
+
+async def run_diagnostics() -> dict:
+    """執行 Production 設定格式、Supabase 連線與雙預言機 0-cost 配額健康檢查。"""
+    config_report = inspect_env_config()
+
+    # 1. Supabase 讀寫連通性檢查
+    t0 = time.perf_counter()
+    try:
+        sb_resp = (
+            supabase.table("System_State")
+            .select("id, fever_count, blood_moon_expires_at")
+            .eq("id", 1)
+            .maybe_single()
+            .execute()
+        )
+        sb_data = getattr(sb_resp, "data", None) if sb_resp else None
+        supabase_status = {
+            "ok": True,
+            "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+            "system_state_found": sb_data is not None,
+        }
+    except Exception as e:
+        supabase_status = {
+            "ok": False,
+            "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+            "error": str(e),
+        }
+
+    # 2. API-Football 金鑰與每日配額檢查 (0-cost /status 端點)
+    api_football_key = (os.getenv("API_FOOTBALL_KEY", "") or API_FOOTBALL_KEY).strip()
+    if not api_football_key:
+        api_football_status = {"ok": False, "configured": False, "error": "API_FOOTBALL_KEY not configured"}
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.get(
+                    "https://v3.football.api-sports.io/status",
+                    headers={"x-apisports-key": api_football_key},
+                )
+            if resp.status_code == 200:
+                payload = resp.json() or {}
+                errors = payload.get("errors")
+                resp_obj = payload.get("response") if isinstance(payload.get("response"), dict) else {}
+                requests_info = resp_obj.get("requests") if isinstance(resp_obj.get("requests"), dict) else {}
+                has_err = bool(errors)
+                api_football_status = {
+                    "ok": not has_err,
+                    "configured": True,
+                    "http_status": resp.status_code,
+                    "requests_current": requests_info.get("current"),
+                    "requests_limit_day": requests_info.get("limit_day"),
+                    "errors": errors or None,
+                }
+            else:
+                api_football_status = {
+                    "ok": False,
+                    "configured": True,
+                    "http_status": resp.status_code,
+                    "error": f"HTTP {resp.status_code}",
+                }
+        except Exception as e:
+            api_football_status = {"ok": False, "configured": True, "error": str(e)}
+
+    # 3. The Odds API 金鑰與剩餘配額檢查 (0-cost /v4/sports 端點)
+    odds_api_key = (os.getenv("ODDS_API_KEY", "") or ODDS_API_KEY).strip()
+    if not odds_api_key:
+        odds_api_status = {"ok": False, "configured": False, "error": "ODDS_API_KEY not configured"}
+    else:
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.get(
+                    "https://api.the-odds-api.com/v4/sports",
+                    params={"apiKey": odds_api_key},
+                )
+            if resp.status_code == 200:
+                sports_list = resp.json()
+                odds_api_status = {
+                    "ok": True,
+                    "configured": True,
+                    "http_status": resp.status_code,
+                    "sports_count": len(sports_list) if isinstance(sports_list, list) else None,
+                    "requests_remaining": resp.headers.get("x-requests-remaining"),
+                    "requests_used": resp.headers.get("x-requests-used"),
+                }
+            else:
+                odds_api_status = {
+                    "ok": False,
+                    "configured": True,
+                    "http_status": resp.status_code,
+                    "error": f"HTTP {resp.status_code}",
+                }
+        except Exception as e:
+            odds_api_status = {"ok": False, "configured": True, "error": str(e)}
+
+    overall_ok = (
+        bool(config_report.get("ok"))
+        and bool(supabase_status.get("ok"))
+        and bool(api_football_status.get("ok"))
+        and bool(odds_api_status.get("ok"))
+    )
+
+    return {
+        "status": "ok" if overall_ok else "degraded",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "config": config_report,
+        "supabase": supabase_status,
+        "api_football": api_football_status,
+        "odds_api": odds_api_status,
+    }
+
+
+@router.get("/diagnostics")
+async def get_internal_diagnostics(x_cron_secret: str = Header(None)):
+    if x_cron_secret != CRON_SECRET:
+        raise HTTPException(status_code=401, detail="Unauthorized Diagnostics Request")
+    return await run_diagnostics()
+
+
 @router.post("/daily_settlement")
 async def execute_daily_settlement(
     x_cron_secret: str = Header(None),
@@ -1043,10 +1199,39 @@ async def execute_daily_settlement(
         raise HTTPException(status_code=401, detail="Unauthorized Cron Trigger")
 
     summary = await run_settlement_engine()
+    fatal_error = summary.get("error")
+    settlement_info = summary.get("settlement") or {}
+    unresolved_ids = settlement_info.get("unresolved_event_ids") or []
+
+    alert_sent = False
+    if fatal_error or unresolved_ids:
+        fields: list[dict] = []
+        if fatal_error:
+            fields.append({"name": "Error", "value": str(fatal_error)[:1000], "inline": False})
+        if unresolved_ids:
+            fields.append({
+                "name": "Unresolved Event IDs",
+                "value": ", ".join(str(eid) for eid in unresolved_ids),
+                "inline": False,
+            })
+        fields.append({
+            "name": "Odds API Fallback Used",
+            "value": str(bool(settlement_info.get("odds_api_fallback_used"))),
+            "inline": True,
+        })
+        alert_sent = await send_alert_webhook(
+            title="🚨 CasinOYS Daily Settlement 異常告警",
+            description=(
+                "每日結算引擎回報異常或尚有未解析賽事，請立即檢查後端日誌與預言機狀態。"
+            ),
+            fields=fields,
+        )
+
     return {
-        "status": "error" if summary.get("error") else "success",
+        "status": "error" if fatal_error else "success",
         "message": "07:00 HKT Dual-Oracle Settlement, Weekly Podium Engine & Blood Moon completed.",
         "summary": summary,
+        "alert_sent": alert_sent,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
