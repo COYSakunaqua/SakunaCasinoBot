@@ -1,9 +1,7 @@
 name: Daily 07:00 HKT Settlement
 
 on:
-  schedule:
-    # 每日 UTC 23:15 = 香港時間 (HKT, UTC+8) 07:15（避開整點壅塞）
-    - cron: '15 23 * * *'
+  # 由外部 cron-job.org 每日 07:15 HKT 透過 workflow_dispatch 準時觸發（避開 GitHub Actions 排程延遲）
   workflow_dispatch:
 
 jobs:
