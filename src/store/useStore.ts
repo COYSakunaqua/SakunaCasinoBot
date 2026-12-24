@@ -1,6 +1,6 @@
 // src/store/useStore.ts
 import { create } from 'zustand';
-import axios from 'axios';
+import axios, { InternalAxiosRequestConfig } from 'axios';
 import {
   ViewState,
   TreeSubTab,
@@ -27,6 +27,17 @@ const api = axios.create({
   timeout: 65000,
 });
 
+interface RetryableRequestConfig extends InternalAxiosRequestConfig {
+  _retryCount?: number;
+  _silentWarmup?: boolean;
+}
+
+const SLOW_HINT_MS = 3500;
+const MAX_WAKE_RETRIES = 10;
+const WAKE_RETRY_DELAY_MS = 9000;
+
+let hasTriggeredWarmup = false;
+
 interface CasinoStore {
   token: string | null;
   cachedCallsign: string | null;
@@ -36,6 +47,8 @@ interface CasinoStore {
   isManualOpen: boolean;
   isAdminModalOpen: boolean;
   isLoading: boolean;
+  isWakingServer: boolean;
+  wakeStatusText: string | null;
   toastMessage: { text: string; type: 'success' | 'error' | 'info' } | null;
 
   user: (UserProfile & { is_admin?: boolean; last_supply_claim?: string | null }) | null;
@@ -65,6 +78,7 @@ interface CasinoStore {
   clearToast: () => void;
   closeSpyModal: () => void;
   restoreSession: () => Promise<void>;
+  wakeBackend: () => void;
   logoutSession: () => void;
 
   fetchAllData: () => Promise<boolean>;
@@ -94,13 +108,98 @@ interface CasinoStore {
 }
 
 export const useStore = create<CasinoStore>((set, get) => {
+  let inFlightCount = 0;
+  let slowTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleSlowHint = () => {
+    if (slowTimer) return;
+    slowTimer = setTimeout(() => {
+      slowTimer = null;
+      if (inFlightCount > 0) {
+        const currentText = get().wakeStatusText;
+        set({
+          isWakingServer: true,
+          wakeStatusText:
+            currentText && currentText.includes('自動重試')
+              ? currentText
+              : '正在喚醒雲端伺服器，首次啟動約需 20~90 秒，請稍候...',
+        });
+      }
+    }, SLOW_HINT_MS);
+  };
+
+  const finishRequest = (cfg?: RetryableRequestConfig) => {
+    if (cfg?._silentWarmup) return;
+    inFlightCount = Math.max(0, inFlightCount - 1);
+    if (inFlightCount === 0) {
+      if (slowTimer) {
+        clearTimeout(slowTimer);
+        slowTimer = null;
+      }
+      if (get().isWakingServer || get().wakeStatusText) {
+        set({ isWakingServer: false, wakeStatusText: null });
+      }
+    }
+  };
+
+  const canRetryForWakeup = (cfg: RetryableRequestConfig | undefined, err: any): boolean => {
+    if (!cfg || cfg._silentWarmup) return false;
+    const status = err?.response?.status;
+    const isGatewayErr = status === 502 || status === 503 || status === 504;
+    const isNetworkErr =
+      !err?.response && (err?.code === 'ERR_NETWORK' || err?.code === 'ECONNABORTED');
+    const method = (cfg.method || 'get').toLowerCase();
+    const url = cfg.url || '';
+    const isSafeEndpoint =
+      method === 'get' ||
+      url.includes('/auth/login') ||
+      url.includes('/auth/app-bind') ||
+      url.includes('/health');
+    if (isSafeEndpoint) {
+      return isGatewayErr || isNetworkErr;
+    }
+    // 非冪等寫入請求僅於邊緣閘道 502/503/504 重試（尚未送達 uvicorn）
+    return isGatewayErr;
+  };
+
   api.interceptors.request.use((config) => {
+    const cfg = config as RetryableRequestConfig;
     const token = get().token;
     if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+      cfg.headers.Authorization = `Bearer ${token}`;
     }
-    return config;
+    if (!cfg._silentWarmup && !cfg._retryCount) {
+      inFlightCount += 1;
+      scheduleSlowHint();
+    }
+    return cfg;
   });
+
+  api.interceptors.response.use(
+    (res) => {
+      finishRequest(res.config as RetryableRequestConfig);
+      return res;
+    },
+    async (err) => {
+      const cfg = err?.config as RetryableRequestConfig | undefined;
+      const retryCount = cfg?._retryCount ?? 0;
+      if (canRetryForWakeup(cfg, err) && retryCount < MAX_WAKE_RETRIES) {
+        cfg!._retryCount = retryCount + 1;
+        if (slowTimer) {
+          clearTimeout(slowTimer);
+          slowTimer = null;
+        }
+        set({
+          isWakingServer: true,
+          wakeStatusText: `伺服器從休眠喚醒中，自動重試 (${cfg!._retryCount}/${MAX_WAKE_RETRIES})，請稍候...`,
+        });
+        await new Promise((r) => setTimeout(r, WAKE_RETRY_DELAY_MS));
+        return api.request(cfg!);
+      }
+      finishRequest(cfg);
+      return Promise.reject(err);
+    }
+  );
 
   const showToast = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
     set({ toastMessage: { text, type } });
@@ -111,8 +210,21 @@ export const useStore = create<CasinoStore>((set, get) => {
     }, 4000);
   };
 
-  const extractErr = (err: any) =>
-    err?.response?.data?.detail || err?.message || '發生未知網路錯誤';
+  const extractErr = (err: any) => {
+    const detail = err?.response?.data?.detail;
+    if (detail) return detail;
+    const status = err?.response?.status;
+    if (status === 502 || status === 503 || status === 504) {
+      return '伺服器仍在啟動中（502/503），請稍候幾秒後再試一次。';
+    }
+    if (err?.code === 'ECONNABORTED') {
+      return '連線逾時，伺服器可能正在喚醒，請再試一次。';
+    }
+    if (!err?.response) {
+      return '網路連線異常或伺服器喚醒中，請稍候再試。';
+    }
+    return err?.message || '發生未知網路錯誤';
+  };
 
   return {
     token: null,
@@ -123,6 +235,8 @@ export const useStore = create<CasinoStore>((set, get) => {
     isManualOpen: false,
     isAdminModalOpen: false,
     isLoading: false,
+    isWakingServer: false,
+    wakeStatusText: null,
     toastMessage: null,
 
     user: null,
@@ -167,6 +281,17 @@ export const useStore = create<CasinoStore>((set, get) => {
     clearToast: () => set({ toastMessage: null }),
     closeSpyModal: () => set({ spyResultModal: null }),
 
+    wakeBackend: () => {
+      if (hasTriggeredWarmup) return;
+      hasTriggeredWarmup = true;
+      api
+        .get('/health', {
+          _silentWarmup: true,
+          timeout: 90000,
+        } as Partial<RetryableRequestConfig> as any)
+        .catch(() => {});
+    },
+
     restoreSession: async () => {
       if (typeof window === 'undefined') return;
       const savedToken = localStorage.getItem(LS_TOKEN_KEY);
@@ -177,6 +302,8 @@ export const useStore = create<CasinoStore>((set, get) => {
       if (savedToken) {
         set({ token: savedToken });
         await get().fetchAllData();
+      } else {
+        get().wakeBackend();
       }
     },
 
@@ -232,10 +359,13 @@ export const useStore = create<CasinoStore>((set, get) => {
         });
         return true;
       } catch (err: any) {
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem(LS_TOKEN_KEY);
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) {
+          if (typeof window !== 'undefined') {
+            localStorage.removeItem(LS_TOKEN_KEY);
+          }
+          set({ token: null, isAuthenticated: false, currentView: 'AUTH' });
         }
-        set({ token: null, isAuthenticated: false, currentView: 'AUTH' });
         showToast(extractErr(err), 'error');
         return false;
       } finally {

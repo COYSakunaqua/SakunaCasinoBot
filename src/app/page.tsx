@@ -24,6 +24,8 @@ export default function HomePage() {
     setAdminModalOpen,
     adminExecute,
     system,
+    isWakingServer,
+    wakeStatusText,
     toastMessage,
     restoreSession,
     logoutSession,
@@ -356,6 +358,14 @@ export default function HomePage() {
             </button>
           </div>
         </header>
+      )}
+
+      {/* Server Cold-Start Wake-Up Banner */}
+      {isWakingServer && (
+        <div className="mx-4 mt-2 p-2.5 border border-amber-500/60 bg-amber-950/75 text-amber-200 font-mono text-xs tracking-wide z-20 flex items-center gap-2">
+          <span className="w-2 h-2 bg-amber-400 status-pulse shrink-0"></span>
+          <span>{wakeStatusText || '正在喚醒雲端伺服器，請稍候...'}</span>
+        </div>
       )}
 
       {/* Global Toast Notification */}

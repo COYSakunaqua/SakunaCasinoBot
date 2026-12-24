@@ -21,13 +21,28 @@ jobs:
           fi
           BASE_URL="${BACKEND_URL%/}"
           echo "Waking backend at ${BASE_URL}/api/health ..."
-          curl --fail --silent --show-error \
-            --max-time 90 \
-            --retry 5 \
-            --retry-delay 15 \
-            --retry-all-errors \
-            "${BASE_URL}/api/health"
-          echo ""
+          MAX_ATTEMPTS=24
+          SLEEP_SEC=10
+          READY=0
+          HTTP_CODE="000"
+          for i in $(seq 1 $MAX_ATTEMPTS); do
+            OUT=$(curl -sS --max-time 30 -w "\n%{http_code}" "${BASE_URL}/api/health" || true)
+            HTTP_CODE=$(echo "$OUT" | tail -n1)
+            BODY=$(echo "$OUT" | sed '$d')
+            echo "[Attempt ${i}/${MAX_ATTEMPTS}] HTTP ${HTTP_CODE}"
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "$BODY"
+              READY=1
+              break
+            fi
+            if [ "$i" -lt "$MAX_ATTEMPTS" ]; then
+              sleep "$SLEEP_SEC"
+            fi
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "ERROR: Backend failed to wake up after ${MAX_ATTEMPTS} attempts (last HTTP ${HTTP_CODE})."
+            exit 1
+          fi
 
       - name: Trigger daily settlement endpoint
         env:
@@ -44,11 +59,65 @@ jobs:
             -H "x-cron-secret: ${CRON_SECRET}" \
             "${BASE_URL}/api/internal/daily_settlement")
           echo "$RESP"
+          printf '%s' "$RESP" > /tmp/settlement_resp.json
           STATUS=$(echo "$RESP" | python3 -c "import json,sys; print(json.load(sys.stdin).get('status', 'error'))")
           if [ "$STATUS" = "error" ]; then
             echo "ERROR: Settlement engine returned status=error"
             exit 1
           fi
+
+      - name: Notify Discord on workflow success
+        if: success()
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ -z "$ALERT_WEBHOOK_URL" ]; then
+            echo "INFO: ALERT_WEBHOOK_URL secret is not set; skipping Discord success notification."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          resp_path = Path("/tmp/settlement_resp.json")
+          try:
+              data = json.loads(resp_path.read_text(encoding="utf-8"))
+          except Exception:
+              data = {}
+
+          summary = data.get("summary") or {}
+          settlement = summary.get("settlement") or {}
+          unresolved = settlement.get("unresolved_event_ids") or []
+          blood_moon = "Active" if summary.get("blood_moon_active") else "Inactive"
+
+          payload = {
+              "embeds": [
+                  {
+                      "title": "✅ CasinOYS Daily Settlement Completed",
+                      "description": "每日結算與新盤口開盤已完成。",
+                      "color": 3066993,
+                      "fields": [
+                          {"name": "Settled Events", "value": str(settlement.get("settled_events", 0)), "inline": True},
+                          {"name": "Settled Bets", "value": str(settlement.get("settled_bets", 0)), "inline": True},
+                          {"name": "New Matches Opened", "value": str(summary.get("new_matches_opened", 0)), "inline": True},
+                          {"name": "Blood Moon", "value": blood_moon, "inline": True},
+                          {"name": "Unresolved Events", "value": str(len(unresolved)), "inline": True},
+                          {"name": "Trigger", "value": os.environ.get("EVENT_NAME", "unknown"), "inline": True},
+                          {"name": "Workflow Run", "value": os.environ.get("RUN_URL", ""), "inline": False},
+                      ],
+                  }
+              ]
+          }
+          Path("/tmp/discord_success.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+          PY
+          curl --fail --silent --show-error \
+            -X POST \
+            -H "Content-Type: application/json" \
+            --data-binary @/tmp/discord_success.json \
+            "$ALERT_WEBHOOK_URL" || echo "WARNING: Failed to send Discord success summary."
 
       - name: Notify Discord on workflow failure
         if: failure()
