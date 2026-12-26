@@ -35,6 +35,7 @@ export const TreesView: React.FC = () => {
   const [targetUsername, setTargetUsername] = useState<string>('');
   const [delayHours, setDelayHours] = useState<number>(0);
   const [targetEventId, setTargetEventId] = useState<string>('');
+  const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(Date.now());
 
   useEffect(() => {
@@ -405,12 +406,13 @@ export const TreesView: React.FC = () => {
               })}
             </div>
 
-            <DebouncedButton
-              onAsyncClick={() => resetPropProbabilities()}
-              className="w-full py-2.5 bg-white/5 hover:bg-rose-950/30 border border-white/15 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300 text-[9px] uppercase tracking-wider"
+            <button
+              type="button"
+              onClick={() => setShowResetConfirm(true)}
+              className="w-full py-2.5 bg-white/5 hover:bg-rose-950/30 border border-white/15 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300 text-[9px] uppercase tracking-wider transition-colors"
             >
               [ ↺ FREE_RESET_TO_FACTORY_DEFAULTS (RESETS SPENT_PP TO 0) ]
-            </DebouncedButton>
+            </button>
           </section>
         )}
       </main>
@@ -663,6 +665,57 @@ export const TreesView: React.FC = () => {
           </div>
         )}
       </aside>
+
+      {showResetConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 font-mono"
+          onClick={() => setShowResetConfirm(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-zinc-950 border border-rose-500/60 p-4 space-y-4 shadow-[0_0_24px_rgba(244,63,94,0.2)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-rose-500/30 pb-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-rose-400">
+                ⚠ WARNING // RESET_PROP_PROBABILITIES
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(false)}
+                className="text-[10px] text-zinc-400 hover:text-white"
+              >
+                [X]
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs text-zinc-200 leading-relaxed">
+              <p>確定要將所有道具的掉落機率重置為初始預設值嗎？</p>
+              <p className="text-rose-300 font-bold">
+                注意：已消耗的 PP 點數不予退還（僅會將 spent_prop_points 歸零），此操作無法復原。
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(false)}
+                className="py-2 bg-white/5 hover:bg-white/10 border border-white/20 text-zinc-300 text-[10px] font-bold uppercase tracking-wider transition-colors"
+              >
+                [ 取消 ]
+              </button>
+              <DebouncedButton
+                onAsyncClick={async () => {
+                  await resetPropProbabilities();
+                  setShowResetConfirm(false);
+                }}
+                className="py-2 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500 text-rose-300 text-[10px] font-bold uppercase tracking-wider"
+              >
+                [ 確認重置 ]
+              </DebouncedButton>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };

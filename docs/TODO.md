@@ -9,18 +9,18 @@
 
 ## 🔴 發佈前必做（Release Blockers）
 
-* **[ ] P2.5-A：Production 環境變數與外部依賴啟動健檢 (`🤖` 已實作・待 `👤` 線上驗證)**
-  * 狀態：已完成 [dependencies.py](file:///c:/Users/okop6/SakunaBot/backend/utils/dependencies.py) `inspect_env_config()` 格式防呆（頭尾空白／開頭 `=`）、受 `CRON_SECRET` 保護的 `/api/internal/diagnostics` 端點與一鍵腳本 [prod_smoke_test.py](file:///c:/Users/okop6/SakunaBot/scripts/prod_smoke_test.py) 並通過本地單元測試；待部署至 Render 後執行 `prod_smoke_test.py` 確認線上綠燈。
-* **[ ] P2.5-B：真實線上端到端結算閉環演練 (`👤`)**
+* **[x] P2.5-A：Production 環境變數與外部依賴啟動健檢 (`🤖`)**
+  * 狀態：已完成線上 [prod_smoke_test.py](file:///c:/Users/okop6/SakunaBot/scripts/prod_smoke_test.py) 實測 **4/4 全數通過**（`/api/health` 200、`DEV_UAT_TOKEN` 401、無效 `x-cron-secret` 401、`/api/internal/diagnostics` `status: ok`）；Render 8 項環境變數（含 `ALERT_WEBHOOK_URL`）無空白／`=` 格式錯誤、Supabase 連線正常、API-Football (`0/100`) 與 The Odds API (`416` remaining / `84` used) 皆為綠燈。
+* **[x] P2.5-B：真實線上端到端結算閉環演練 (`👤`)**
   * 說明：於正式環境實際跑過完整閉環：`FETCH_LIVE_MATCHES` → 測試標準下注、盲盒、`P08` 強化、`P01` 吸血與血月狀態 → 手動觸發 GitHub Actions `workflow_dispatch` → 核對回傳 `summary` JSON、`Bets` 狀態與 `Transactions` 帳本。
 * **[x] P2.5-C：外部依賴故障與降級測試 (`🤖`)**
   * 狀態：已於 [test_pre_beta_qa.py](file:///c:/Users/okop6/SakunaBot/tests/test_pre_beta_qa.py) 完成自動化降級驗證（API-Football `errors`／超限／`TimeoutException` 警告輸出與無縫切換 The Odds API `/scores` 結算、隊名正規化比對、雙預言機均未命中時回報 `unresolved_event_ids` 並觸發告警）。
 * **[x] P2.5-D：排程冪等性與時間邊界測試 (`🤖`)**
   * 狀態：已於 [test_pre_beta_qa.py](file:///c:/Users/okop6/SakunaBot/tests/test_pre_beta_qa.py) 完成自動化邊界驗證（`settle_single_event_by_choice` CAS 重複執行冪等、`process_weekly_championship_rewards` 同週不重複派獎、血月同日不重複燃燒國庫、賽前 75 分鐘降賠與開賽鎖盤邊界、週一 07:00 HKT / 23:00 UTC 跨週切割邊界）。
-* **[ ] P2.5-E：真實裝置與 PWA 跨平台人工走查 (`👤`)**
+* **[x] P2.5-E：真實裝置與 PWA 跨平台人工走查 (`👤`)**
   * 說明：於 iOS Safari、Android Chrome 與桌面瀏覽器走查完整玩家旅程（創世金鑰登入、新手 `'0000'` 入口、每日簽到、下注、盲盒、戰術腰帶道具、PWA 安裝與 [sw.js](file:///c:/Users/okop6/SakunaBot/public/sw.js) 更新後不快取舊版 `/api/*` 回應）。
-* **[ ] P2.5-F：自動化失敗告警機制 (`🤖` 已實作・待 `👤` 設定 Secret)**
-  * 狀態：已於 [internal.py](file:///c:/Users/okop6/SakunaBot/backend/routers/internal.py) 實作 `send_alert_webhook()`（於 `error != null` 或 `unresolved_event_ids` 非空時自動推播）並更新 [daily-settlement.yml](file:///c:/Users/okop6/SakunaBot/.github/workflows/daily-settlement.yml)（解析 `status == "error"` 失敗退出與 `if: failure()` 推播），且已通過本地單元測試；待你於 GitHub Actions Secrets 與 Render 環境變數填入 `ALERT_WEBHOOK_URL`。
+* **[x] P2.5-F：自動化失敗告警機制 (`🤖`)**
+  * 狀態：已實作 `send_alert_webhook()` 與 [daily-settlement.yml](file:///c:/Users/okop6/SakunaBot/.github/workflows/daily-settlement.yml) 失敗告警並通過單元測試；已實測發送 Discord Webhook（HTTP `204`）、確認 Render 與 GitHub Secrets 之 `ALERT_WEBHOOK_URL` 就緒，且已於線上觸發 GitHub Actions Run `50338639354` 驗證通過（`"status": "success"`、`"error": null`、`new_matches_opened: 11`）。
 * **[ ] 全站 UI 文案校對與修正 (`👤`)**
   * 說明：逐頁修正主畫面文案（取代隨機生成的 AI 術語，改為符合玩家語感的指定用詞）。
     * [x] 登入／註冊頁（`AuthBridge.tsx`）
@@ -34,6 +34,8 @@
 
 ## 🟡 本週衝刺加分項（Nice-to-Have）
 
+* **[ ] App 內新增 Discord 快速入口按鈕 (`🤖` + `👤` 提供邀請連結)**
+  * 說明：於 App 介面（例如頂部 Header、登入頁 `AuthBridge.tsx` 或說明視窗）新增一鍵前往 Discord 伺服器的按鈕，方便玩家（特別是新加入的玩家）快速加入社群與接收公告。
 * **[ ] 實作 Supabase Realtime 即時全域跑馬燈 (`🤖`)**
   * 說明：串接 Supabase Realtime，於前端即時推播血月觸發、週冠誕生與大獎通知。
 * **[ ] 新功能解鎖時向玩家介紹引導 (Feature Unlock Onboarding) (`👤`)**
