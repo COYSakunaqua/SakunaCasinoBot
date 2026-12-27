@@ -3,7 +3,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: 'CasinOYS',
-  description: 'Tactical Sports & Economy Ecosystem',
+  description: 'Football Betting & Economy Game',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,

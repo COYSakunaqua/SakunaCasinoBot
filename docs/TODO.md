@@ -44,7 +44,7 @@
   * 說明：待主畫面 UI 文案完成後再處理以下區塊：
     * [x] 道具名稱與效果說明（`backend/routers/props.py`、`TacticalManualModal.tsx`）
     * [x] `[?]` 說明書內文（`TacticalManualModal.tsx`）
-    * [ ] Toast 與後端錯誤／成功提示訊息（`useStore.ts` 已優化核心提示；`backend/routers/*.py` 待後續補齊）
+    * [x] Toast 與後端錯誤／成功提示訊息（`useStore.ts`、`backend/routers/*.py`）
     * [ ] Admin 面板（`src/app/page.tsx`）
 
 ---

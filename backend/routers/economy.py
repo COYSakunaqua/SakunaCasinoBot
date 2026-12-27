@@ -359,19 +359,19 @@ async def allocate_talent(req: AllocateTalentRequest, user = Depends(get_current
         raise HTTPException(status_code=400, detail="無效的升級路線 (僅限 aggressive 或 defensive)。")
 
     if talents["jackpot"] < 1.0:
-        raise HTTPException(status_code=400, detail="Red Alert: Jackpot 爆擊機率不得低於 1%。")
+        raise HTTPException(status_code=400, detail="Jackpot 機率不得低於 1%。")
     if talents["jackpot"] > 5.0:
-        raise HTTPException(status_code=400, detail="Red Alert: Jackpot 爆擊機率已達 5% 物理極限上限。")
+        raise HTTPException(status_code=400, detail="Jackpot 機率已達 5% 上限。")
 
     for stat_name in ["normal", "lucky", "unlucky", "redraw"]:
         if talents[stat_name] <= 5.0:
             raise HTTPException(
                 status_code=400,
-                detail=f"Red Alert: 觸發 5% 物理底線！[{stat_name}] 機率必須嚴格大於 5% (當前計算結果為 {talents[stat_name]}%)。",
+                detail=f"{stat_name.upper()} 機率必須大於 5%（計算結果為 {talents[stat_name]}%）。",
             )
 
     if talents["redraw"] > 15.0:
-        raise HTTPException(status_code=400, detail="Red Alert: 重抽機率 (Redraw) 不得超過 15% 上限。")
+        raise HTTPException(status_code=400, detail="Redraw 機率不得超過 15% 上限。")
 
     new_tp = int(user_data["talent_points"]) - 1
     active_buffs = dict(user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
@@ -522,7 +522,7 @@ async def claim_daily_supply(
 
     active_buffs = dict(user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
     if active_buffs.get("last_supply_claim") == today_str:
-        raise HTTPException(status_code=400, detail="今日已領取過戰術補給（每日限二選一 1 次），請明日 00:00 HKT 後再來。")
+        raise HTTPException(status_code=400, detail="今日已領取過每日補給，請明日 00:00 HKT 後再來。")
 
     raw_inv = list(user_data.get("inventory") or [])
     inventory = cleanup_expired_p10_items(app_uuid, raw_inv)
@@ -537,16 +537,16 @@ async def claim_daily_supply(
         if total_used_slots >= MAX_INVENTORY_SIZE:
             raise HTTPException(
                 status_code=400,
-                detail="戰術腰帶已滿 (5/5)！請先使用現有道具騰出空間，或改領 [+1_PROP_PT]。",
+                detail="PROP BELT 已滿 (5/5)！請先使用現有道具騰出空間，或改領 +1 PP。",
             )
         new_item = roll_one_prop(raw_prop_probs)
         inventory.append(new_item)
         drawn_prop_display = format_inventory_for_client([new_item], current_streak)[0]
         tier_label = "強效 GREATER" if new_item.get("tier") == "greater" else "弱效 WEAKER"
-        prop_reward_summary = f"補給入袋：[{new_item['prop_code']}] {drawn_prop_display['display_name']} ({tier_label})"
+        prop_reward_summary = f"獲得道具：{new_item['prop_code']} {drawn_prop_display['display_name']} ({tier_label})"
     elif choice_mode == "prop_point":
         prop_points += 1
-        prop_reward_summary = "補給完成：獲得 +1 道具研發點數 (PP)"
+        prop_reward_summary = "每日補給完成：獲得 +1 PP"
     else:
         raise HTTPException(status_code=400, detail="無效的補給選項。")
 

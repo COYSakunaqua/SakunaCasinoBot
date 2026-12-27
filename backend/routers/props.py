@@ -461,7 +461,7 @@ async def update_username(req: UpdateUsernameRequest, user = Depends(get_current
     clean_name = req.new_username.strip()
 
     if len(clean_name) < 2 or len(clean_name) > 20:
-        raise HTTPException(status_code=400, detail="暱稱長度必須介於 2 ~ 20 個字元之間。")
+        raise HTTPException(status_code=400, detail="名稱長度必須介於 2 ~ 20 個字元之間。")
     if clean_name.upper() in (TREASURY_UUID, "MASTERMIND"):
         raise HTTPException(status_code=400, detail="禁止使用系統保留字 TREASURY 或 MASTERMIND。")
 
@@ -480,7 +480,7 @@ async def update_username(req: UpdateUsernameRequest, user = Depends(get_current
             if last_dt >= weekly_anchor:
                 raise HTTPException(
                     status_code=403,
-                    detail="每週僅限修改 1 次代號！你的額度將於下週一 07:00 HKT 重置。",
+                    detail="每週僅限修改 1 次名稱！額度將於下週一 07:00 HKT 重置。",
                 )
         except ValueError:
             pass
@@ -494,7 +494,7 @@ async def update_username(req: UpdateUsernameRequest, user = Depends(get_current
         .execute()
     )
     if dup_resp and getattr(dup_resp, "data", None):
-        raise HTTPException(status_code=400, detail="此暱稱已被其他玩家使用，請換一個。")
+        raise HTTPException(status_code=400, detail="此名稱已被其他玩家使用，請換一個。")
 
     active_buffs["last_username_change"] = datetime.now(timezone.utc).isoformat()
     supabase.table("Users").update({
@@ -502,7 +502,7 @@ async def update_username(req: UpdateUsernameRequest, user = Depends(get_current
         "active_buffs": active_buffs,
     }).eq("app_uuid", app_uuid).execute()
 
-    return {"message": "代號更新成功 (本週額度已使用 1/1)！", "username": clean_name}
+    return {"message": "名稱更新成功（本週額度已使用 1/1）！", "username": clean_name}
 
 @router.post("/allocate_probability")
 async def allocate_prop_probability(req: AdjustPropProbRequest, user = Depends(get_current_user)):
@@ -523,7 +523,7 @@ async def allocate_prop_probability(req: AdjustPropProbRequest, user = Depends(g
     )
     u_data = getattr(u_resp, "data", None) if u_resp else None
     if not u_data or int(u_data.get("prop_points") or 0) < 1:
-        raise HTTPException(status_code=400, detail="道具點數 (prop_points) 不足。")
+        raise HTTPException(status_code=400, detail="PP 點數不足。")
 
     raw_probs = u_data.get("prop_probabilities") or DEFAULT_PROP_PROBS
     probs = {k: int(raw_probs.get(k, DEFAULT_PROP_PROBS[k])) for k in DEFAULT_PROP_PROBS}
@@ -538,12 +538,12 @@ async def allocate_prop_probability(req: AdjustPropProbRequest, user = Depends(g
     if new_inc_val > inc_max:
         raise HTTPException(
             status_code=400,
-            detail=f"Red Alert: [{inc}] 機率已達物理上限 {inc_max}%，無法繼續調高！",
+            detail=f"{inc} 機率已達上限 {inc_max}%，無法再調高。",
         )
     if new_dec_val < dec_min:
         raise HTTPException(
             status_code=400,
-            detail=f"Red Alert: [{dec}] 機率已觸及物理底線 {dec_min}%，無法繼續調低！",
+            detail=f"{dec} 機率已達下限 {dec_min}%，無法再調低。",
         )
 
     probs[inc] = new_inc_val
@@ -612,7 +612,7 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
 
     if code == "P01":
         if not req.target_username:
-            raise HTTPException(status_code=400, detail="使用寄生契約必須指定目標玩家的 username。")
+            raise HTTPException(status_code=400, detail="使用吸血卡必須指定目標玩家。")
         t_resp = (
             supabase.table("Users")
             .select("app_uuid, username, active_buffs")
@@ -622,13 +622,13 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
         )
         t_user = getattr(t_resp, "data", None) if t_resp else None
         if not t_user or not t_user.get("app_uuid"):
-            raise HTTPException(status_code=404, detail=f"找不到暱稱為 {req.target_username} 的活躍玩家。")
+            raise HTTPException(status_code=404, detail=f"找不到玩家 {req.target_username}。")
         if t_user["app_uuid"] == app_uuid:
-            raise HTTPException(status_code=400, detail="無法對自己施放寄生契約。")
+            raise HTTPException(status_code=400, detail="無法對自己使用吸血卡。")
         if t_user["app_uuid"] == TREASURY_UUID:
-            raise HTTPException(status_code=400, detail="無法對國庫施放寄生契約。")
+            raise HTTPException(status_code=400, detail="無法對國庫使用吸血卡。")
         if t_user["app_uuid"] == UAT_MOCK_UUID or bool((t_user.get("active_buffs") or {}).get("is_admin")):
-            raise HTTPException(status_code=400, detail="無法對系統管理員施放寄生契約。")
+            raise HTTPException(status_code=400, detail="無法對系統管理員使用吸血卡。")
 
         leech_rate = 0.40 if tier == "greater" else 0.20
         expires_at = (now_utc + timedelta(hours=24)).isoformat()
@@ -721,7 +721,7 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
         if delay not in rate_map:
             raise HTTPException(
                 status_code=400,
-                detail=f"無效的延遲時間選項！國庫劫掠僅支援 {list(rate_map.keys())} 小時。",
+                detail=f"無效的延遲時間選項！劫國庫僅支援 {list(rate_map.keys())} 小時。",
             )
 
         rate = rate_map[delay]
@@ -779,7 +779,7 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
             result_payload = {
                 "effect": "P07_STREAK_IGNITED",
                 "new_streak": 7,
-                "message": "連勝火種已點燃！你的簽到連勝已強制拉升至 7 天（解鎖雙倍基礎日薪）！",
+                "message": "連勝點火已發動！簽到連勝已拉滿至 7 天（解鎖雙倍基礎日薪）！",
             }
         else:
             new_prop = roll_one_prop(raw_probs, force_tier=tier, exclude_p07=True)
@@ -791,7 +791,7 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
 
     elif code == "P08":
         if is_blood_moon_active():
-            raise HTTPException(status_code=403, detail="血月狂熱期間禁止使用 P08 單場賠率增幅卡！")
+            raise HTTPException(status_code=403, detail="BLOOD MOON 期間禁止使用 P08 賠率 1.5x！")
 
         ev_resp = supabase.table("Events").select("event_id, title, commence_time").eq("status", 0).execute()
         open_events = getattr(ev_resp, "data", []) if ev_resp else []
@@ -857,7 +857,7 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
             req_target = spied_targets[0]
 
         if not req_target:
-            raise HTTPException(status_code=400, detail="使用情報窺探鏡必須指定目標玩家的 username。")
+            raise HTTPException(status_code=400, detail="使用偷窺鏡必須指定目標玩家。")
 
         t_resp = (
             supabase.table("Users")
@@ -868,13 +868,13 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
         )
         t_user = getattr(t_resp, "data", None) if t_resp else None
         if not t_user or not t_user.get("app_uuid"):
-            raise HTTPException(status_code=404, detail=f"找不到暱稱為 {req_target} 的玩家。")
+            raise HTTPException(status_code=404, detail=f"找不到玩家 {req_target}。")
         if t_user["app_uuid"] == app_uuid:
-            raise HTTPException(status_code=400, detail="無法對自己使用情報窺探鏡。")
+            raise HTTPException(status_code=400, detail="無法對自己使用偷窺鏡。")
         if t_user["app_uuid"] == TREASURY_UUID:
-            raise HTTPException(status_code=400, detail="無法對國庫使用情報窺探鏡。")
+            raise HTTPException(status_code=400, detail="無法對國庫使用偷窺鏡。")
         if t_user["app_uuid"] == UAT_MOCK_UUID or bool((t_user.get("active_buffs") or {}).get("is_admin")):
-            raise HTTPException(status_code=400, detail="無法對系統管理員使用情報窺探鏡。")
+            raise HTTPException(status_code=400, detail="無法對系統管理員使用偷窺鏡。")
 
         actual_username = t_user["username"]
 
@@ -882,7 +882,7 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
             if len(spied_targets) >= max_targets:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"此情報窺探鏡已鎖定滿 {max_targets} 名目標 ({', '.join(spied_targets)})！在 07:00 HKT 銷毀前你只能持續監看已鎖定的目標。",
+                    detail=f"此偷窺鏡已鎖定滿 {max_targets} 名目標 ({', '.join(spied_targets)})，在 07:00 HKT 到期前可持續監看。",
                 )
             spied_targets.append(actual_username)
             inventory[target_idx]["spied_targets"] = spied_targets

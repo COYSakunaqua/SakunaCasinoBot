@@ -125,7 +125,7 @@ export const AuthBridge: React.FC = () => {
                   onClick={() => setBindCode('0000')}
                   className="text-amber-400 hover:underline font-bold"
                 >
-                  [ NEW PLAYER? TAP FOR 0000 ]
+                  NEW PLAYER? TAP FOR 0000
                 </button>
               </div>
               <input

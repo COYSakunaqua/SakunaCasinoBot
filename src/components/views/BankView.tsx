@@ -436,7 +436,7 @@ export const BankView: React.FC = () => {
           <div className="mt-3 p-3 bg-black/80 border border-white/15 border-l-2 border-l-emerald-500 space-y-3 font-mono">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-zinc-100">
-                [{selectedProp.prop_code}] {selectedProp.display_name}
+                {selectedProp.prop_code} {selectedProp.display_name}
               </span>
               <button
                 type="button"

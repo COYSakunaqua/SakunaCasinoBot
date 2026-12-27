@@ -110,9 +110,9 @@ async def bind_app_account(req: BindRequest):
     clean_pin = req.pin.strip()
 
     if len(clean_username) < 2 or len(clean_username) > 20:
-        raise HTTPException(status_code=400, detail="代號 (Username) 長度必須介於 2 ~ 20 個字元之間。")
+        raise HTTPException(status_code=400, detail="名稱長度必須介於 2 ~ 20 個字元之間。")
     if clean_username.upper() in (TREASURY_UUID, "MASTERMIND"):
-        raise HTTPException(status_code=400, detail="禁止使用系統保留代號。")
+        raise HTTPException(status_code=400, detail="禁止使用系統保留名稱。")
     if not re.match(r"^\d{4}$", clean_pin):
         raise HTTPException(status_code=400, detail="個人 PIN 碼必須為嚴格的 4 位純數字 (0000 ~ 9999)。")
 
@@ -124,7 +124,7 @@ async def bind_app_account(req: BindRequest):
         .execute()
     )
     if dup_resp and getattr(dup_resp, "data", None):
-        raise HTTPException(status_code=400, detail="此代號已被其他玩家註冊，請換一個名字！")
+        raise HTTPException(status_code=400, detail="此名稱已被其他玩家使用，請換一個名字！")
 
     if _is_pin_taken(clean_pin):
         raise HTTPException(status_code=400, detail="此 4 位數 PIN 碼已被其他玩家（或系統保留）使用，請換一組 4 位數字！")
@@ -160,7 +160,7 @@ async def bind_app_account(req: BindRequest):
         }).execute()
 
         return {
-            "message": "全新探員開戶成功！請立即執行每日簽到領取第一桶金。",
+            "message": "歡迎加入 CasinOYS！請先每日簽到領取第一桶金。",
             "access_token": f"AGENT_TOKEN::{new_app_uuid}",
             "app_uuid": new_app_uuid,
             "username": clean_username,
@@ -184,7 +184,7 @@ async def bind_app_account(req: BindRequest):
     if not verify_data:
         raise HTTPException(
             status_code=400,
-            detail="創世驗證碼錯誤或已被使用！(若你是未參與過 Discord 版的全新玩家，請填 0000)",
+            detail="4 位數代號錯誤或已被使用！(全新玩家請填 0000)",
         )
 
     expires_at_str = verify_data.get("expires_at")
@@ -192,7 +192,7 @@ async def bind_app_account(req: BindRequest):
         expires_at = datetime.fromisoformat(str(expires_at_str).replace("Z", "+00:00"))
         if datetime.now(timezone.utc) > expires_at:
             supabase.table("AppVerification").delete().eq("code", clean_code).execute()
-            raise HTTPException(status_code=400, detail="驗證碼已過期，請重新取得綁定金鑰。")
+            raise HTTPException(status_code=400, detail="4 位數代號已過期，請聯繫管理員重新取得。")
 
     discord_id = verify_data["user_id"]
 

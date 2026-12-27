@@ -529,8 +529,8 @@ export const ArenaView: React.FC = () => {
 
                     {inLineupWindow && (
                       <div className="flex items-center justify-between gap-2 px-2 py-1 bg-orange-500/10 border border-orange-500/35 text-orange-300 text-[9px] font-semibold tracking-wide">
-                        <span>📋 首發名單階段・賠率已下調</span>
-                        <span className="text-orange-400/90 uppercase">LINEUP WINDOW (&lt;75m)</span>
+                        <span>📉 Starting XI・賠率已下調</span>
+                        <span className="text-orange-400/90 uppercase">STARTING XI (&lt;75m)</span>
                       </div>
                     )}
 
@@ -843,7 +843,7 @@ export const ArenaView: React.FC = () => {
           <div className="pt-2 border-t border-white/15 space-y-2 text-[11px]">
             <div className="flex items-center justify-between">
               <span className="font-bold text-zinc-100">
-                [{selectedProp.prop_code}] {selectedProp.display_name}
+                {selectedProp.prop_code} {selectedProp.display_name}
               </span>
               <button
                 type="button"

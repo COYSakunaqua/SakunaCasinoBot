@@ -355,7 +355,7 @@ export const TreesView: React.FC = () => {
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-cyan-400">[{code}]</span>
+                        <span className="text-xs font-bold text-cyan-400">{code}</span>
                         <span className="text-[11px] font-semibold text-zinc-100 truncate">
                           {limitObj.name || code}
                         </span>
@@ -521,7 +521,7 @@ export const TreesView: React.FC = () => {
           <div className="pt-2 border-t border-white/15 space-y-2 text-[11px]">
             <div className="flex items-center justify-between">
               <span className="font-bold text-zinc-100">
-                [{selectedProp.prop_code}] {selectedProp.display_name}
+                {selectedProp.prop_code} {selectedProp.display_name}
               </span>
               <button
                 type="button"

@@ -346,13 +346,13 @@ async def place_bet(req: PlaceBetRequest, user = Depends(get_current_user)):
         if any(bool(b.get("is_mystery_box")) for b in existing_bets):
             raise HTTPException(
                 status_code=403,
-                detail="該場賽事已由核動力盲盒鎖定注單，無法再手動加注。",
+                detail="該場賽事已由盲盒鎖定注單，無法再手動加注。",
             )
         first_choice = existing_bets[0]["choice"]
         if req.choice != first_choice:
             raise HTTPException(
                 status_code=403,
-                detail=f"Anti-Arbitrage triggered. 拒絕雙邊套利！你在此賽事已經押注了選項 {first_choice}。",
+                detail=f"同場賽事僅能押注單一方向！你已押注選項 {first_choice}。",
             )
 
     user_resp = supabase.table("Users").select("bank, active_buffs").eq("app_uuid", app_uuid).maybe_single().execute()
@@ -460,14 +460,14 @@ async def mystery_box(user = Depends(get_current_user)):
     if current_vip < 5:
         raise HTTPException(
             status_code=403,
-            detail=f"VIP 權限不足！核動力盲盒僅對 VIP 5 以上開放 (當前為 VIP {current_vip})。",
+            detail=f"盲盒僅對 VIP 5 以上開放（目前為 VIP {current_vip}）。",
         )
 
     max_limit = min(5, current_vip - 4)
     if mystery_count >= max_limit:
         raise HTTPException(
             status_code=403,
-            detail=f"Daily Mystery Box limit reached. 盲盒限購防護：VIP {current_vip} 每日限購 {max_limit} 次，你今日已達上限。",
+            detail=f"今日盲盒次數已達上限（VIP {current_vip} 每日限開 {max_limit} 次）。",
         )
 
     unit_cost = 10000 if current_streak >= 7 else 5000
