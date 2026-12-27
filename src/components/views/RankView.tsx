@@ -189,15 +189,24 @@ export const RankView: React.FC = () => {
         </div>
 
         {/* Sub-banner: Top 3 Podium Bounty Rules */}
-        <div className="bg-amber-500/10 border border-amber-500/30 p-2 text-[9px] font-mono text-amber-200 space-y-1">
+        <div className="bg-amber-500/10 border border-amber-500/30 p-2.5 text-[9px] font-mono text-amber-200 space-y-1.5">
           <div className="flex items-center justify-between text-amber-300 font-bold">
             <span>TOP 3 REWARDS (BET NET &gt; $0 • N={posPlayersCount})</span>
-            <span>MON 07:00 HKT</span>
+            <span>MON 07:00</span>
           </div>
-          <div className="text-zinc-400 leading-relaxed">
-            🥇1ST: $10k×VIP×N + 10% Treasury + Greater Prop (+2 PP if full) + 2 TP
-            <br />
-            🥈2ND: $5k×VIP×N + Weaker Prop (+1 PP if full) + 1 TP | 🥉3RD: $2.5k×VIP×N + 1 TP/PP
+          <div className="space-y-1 text-zinc-300 leading-snug">
+            <div className="flex items-start gap-2">
+              <span className="text-amber-300 font-bold shrink-0 w-10">🥇 1ST</span>
+              <span>$10k×VIP×N + 10% Treasury + Greater Prop + 2 TP</span>
+            </div>
+            <div className="flex items-start gap-2">
+              <span className="text-zinc-200 font-bold shrink-0 w-10">🥈 2ND</span>
+              <span>$5k×VIP×N + Weaker Prop + 1 TP</span>
+            </div>
+            <div className="flex items-start gap-2">
+              <span className="text-amber-500 font-bold shrink-0 w-10">🥉 3RD</span>
+              <span>$2.5k×VIP×N + 1 TP or PP</span>
+            </div>
           </div>
         </div>
 

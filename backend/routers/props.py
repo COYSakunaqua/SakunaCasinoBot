@@ -28,7 +28,7 @@ def compute_b_norm(vip: int, streak: int) -> int:
 # 10 大道具基礎機率、Min/Max 邊界與靜態說明
 PROP_DEFINITIONS = {
     "P01": {
-        "name": "Parasite Contract (寄生抽成契約)",
+        "name": "Leech (吸血卡)",
         "base": 5, "min": 2, "max": 9,
         "weaker_desc": "奪取指定玩家未來 24h 下注總派彩的 20% (扣稅前吸血，生效期間佔用 1 格槽位)",
         "greater_desc": "奪取指定玩家未來 24h 下注總派彩的 40% (扣稅前吸血，生效期間佔用 1 格槽位)",
@@ -40,49 +40,49 @@ PROP_DEFINITIONS = {
         "greater_desc": "預約隔日 07:00 HKT 強制啟動血月狂熱 (無視場次與國庫門檻)",
     },
     "P03": {
-        "name": "Tome of Talent (天賦之書)",
+        "name": "Talent Book (天賦書)",
         "base": 8, "min": 4, "max": 14,
         "weaker_desc": "立即獲得 1 點 RNG 天賦點數",
         "greater_desc": "立即獲得 2 點 RNG 天賦點數",
     },
     "P04": {
-        "name": "Time Capsule (時間複利膠囊)",
+        "name": "Time Vault (定存膠囊)",
         "base": 7, "min": 3, "max": 12,
         "weaker_desc": "自選：立即領取當前存款 2% / 24h 後自動結算 4% / 48h 後自動結算 8%（計息本金依 VIP 設上限，倒數期間佔用 1 格槽位）",
         "greater_desc": "自選：立即領取當前存款 2% / 12h 後自動結算 4% / 24h 後自動結算 8%（計息本金依 VIP 設上限，倒數期間佔用 1 格槽位）",
     },
     "P05": {
-        "name": "Treasury Heist (國庫劫掠令)",
+        "name": "Treasury Heist (劫國庫)",
         "base": 9, "min": 4, "max": 15,
         "weaker_desc": "自選：立即偷取國庫 5% / 24h 後自動偷 10% / 48h 後自動偷 15% (倒數期間佔用 1 格槽位)",
         "greater_desc": "自選：立即偷取國庫 10% / 24h 後自動偷 15% / 48h 後自動偷 20% (倒數期間佔用 1 格槽位)",
     },
     "P06": {
-        "name": "VIP Discount Coupon (階級折價券)",
+        "name": "VIP Coupon (VIP 折扣券)",
         "base": 6, "min": 3, "max": 11,
         "weaker_desc": "下次升級費減免 8% (VIP<=10) / 4% (VIP>10)，可無限疊加",
         "greater_desc": "下次升級費減免 16% (VIP<=10) / 8% (VIP>10)，可無限疊加",
     },
     "P07": {
-        "name": "Dynamic Relic (連勝火種 / 增殖箱)",
+        "name": "Streak Spark (連勝點火 / 換道具)",
         "base": 14, "min": 6, "max": 22,
         "weaker_desc": "未滿 7 天連勝時：立即將連勝拉滿至 7 天！｜已滿 7 天連勝：隨機獲得 1 個 Weaker 道具",
         "greater_desc": "未滿 7 天連勝時：立即將連勝拉滿至 7 天！｜已滿 7 天連勝：隨機獲得 1 個 Greater 道具",
     },
     "P08": {
-        "name": "Odds Amplifier x1.5 (單場賠率增幅卡)",
+        "name": "1.5x Odds Boost (賠率 1.5x)",
         "base": 6, "min": 3, "max": 11,
         "weaker_desc": "隨機單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月禁用)",
         "greater_desc": "自選單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月禁用)",
     },
     "P09": {
-        "name": "Tax Shield (免稅金牌)",
+        "name": "Tax Shield (免稅卡)",
         "base": 20, "min": 8, "max": 28,
         "weaker_desc": "未來 24 小時內所有贏單派彩 0% 免稅 (生效期間佔用 1 格槽位)",
         "greater_desc": "未來 48 小時內所有贏單派彩 0% 免稅 (生效期間佔用 1 格槽位)",
     },
     "P10": {
-        "name": "Spy Glass (情報窺探鏡)",
+        "name": "Spy Glass (偷窺鏡)",
         "base": 24, "min": 12, "max": 34,
         "weaker_desc": "鎖定 1 名玩家持續即時監看其未結算注單，佔用槽位並於隔日 07:00 HKT 自動銷毀",
         "greater_desc": "鎖定最多 2 名玩家持續即時監看其未結算注單，佔用槽位並於隔日 07:00 HKT 自動銷毀",
@@ -363,11 +363,11 @@ def format_inventory_for_client(inventory: list, current_streak: int) -> list:
 
         if code == "P07":
             if not is_on_streak:
-                display_name = "🔥 Ignite Your Streak! (連勝點火器)"
-                effect_desc = "【未滿 7 天連勝專屬變異】使用後立即將簽到連勝拉滿至 7 天！"
+                display_name = "🔥 Streak Spark (連勝點火)"
+                effect_desc = "未滿 7 天連勝：使用後立即將連勝拉滿至 7 天！"
             else:
-                display_name = "📦 Mystery Prop Crate (道具增殖箱)"
-                effect_desc = f"【已達連勝狀態】隨機獲得 1 個 {'Greater' if tier == 'greater' else 'Weaker'} 道具"
+                display_name = "📦 Prop Reroll (隨機換道具)"
+                effect_desc = f"已滿 7 天連勝：隨機獲得 1 個 {'Greater' if tier == 'greater' else 'Weaker'} 道具"
         else:
             display_name = meta["name"]
             effect_desc = meta["greater_desc"] if tier == "greater" else meta["weaker_desc"]
