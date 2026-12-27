@@ -116,11 +116,11 @@ export const BankView: React.FC = () => {
               <span className="relative inline-flex h-2 w-2 bg-emerald-500"></span>
             </span>
             <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-400 font-mono font-medium">
-              // DAILY_SYNC
+              DAILY CHECK-IN
             </span>
           </div>
           <div className="px-2 py-0.5 border border-white/15 bg-white/5 text-[9px] font-mono text-emerald-300/90 tracking-widest uppercase">
-            STREAK_{String(streakNum).padStart(2, '0')}
+            STREAK {streakNum}D
           </div>
         </div>
 
@@ -132,13 +132,13 @@ export const BankView: React.FC = () => {
             isClaimedToday ? 'border-l-zinc-600' : 'border-l-emerald-500'
           } text-zinc-100 font-mono text-xs tracking-[0.15em] uppercase font-bold hover:bg-white/10 transition-all text-left flex items-center justify-between group rounded-none`}
         >
-          <span>{isClaimedToday ? 'DAILY FUNDS SYNCED' : 'CLAIM DAILY FUNDS'}</span>
+          <span>{isClaimedToday ? 'CLAIMED TODAY' : 'CLAIM DAILY'}</span>
           <span
             className={`text-[10px] font-mono ${
               isClaimedToday ? 'text-zinc-500' : 'text-emerald-400 group-hover:translate-x-0.5'
             } transition-transform`}
           >
-            {isClaimedToday ? '[LOCKED_UNTIL_00:00]' : '[EXECUTE >>]'}
+            {isClaimedToday ? 'RESET 00:00' : 'CLAIM >>'}
           </span>
         </DebouncedButton>
 
@@ -146,14 +146,14 @@ export const BankView: React.FC = () => {
         <div className="pt-2 border-t border-white/5">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[9px] uppercase tracking-[0.2em] text-zinc-500 font-mono">
-              // DAILY_TACTICAL_SUPPLY
+              DAILY SUPPLY
             </span>
             <span
               className={`text-[9px] uppercase tracking-wider font-mono ${
                 isSupplyClaimedToday ? 'text-zinc-500' : 'text-amber-500/80'
               }`}
             >
-              {isSupplyClaimedToday ? '✓ SUPPLY_SYNCED_TODAY' : '⚠️ Direct Tap: 1 Choice / Day'}
+              {isSupplyClaimedToday ? '✓ CLAIMED TODAY' : 'Pick 1 per day'}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -169,10 +169,10 @@ export const BankView: React.FC = () => {
               }`}
             >
               {isSupplyClaimedToday
-                ? '[ CLAIMED ]'
+                ? 'CLAIMED'
                 : isBeltFull
-                ? '[ BELT_FULL 5/5 ]'
-                : '[ DRAW_PROP >> ]'}
+                ? 'BELT FULL (5/5)'
+                : 'DRAW PROP'}
             </DebouncedButton>
 
             <DebouncedButton
@@ -184,7 +184,7 @@ export const BankView: React.FC = () => {
                   : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20 font-semibold'
               }`}
             >
-              {isSupplyClaimedToday ? '[ CLAIMED ]' : '[ +1_PROP_PT >> ]'}
+              {isSupplyClaimedToday ? 'CLAIMED' : '+1 PP'}
             </DebouncedButton>
           </div>
         </div>
@@ -194,7 +194,7 @@ export const BankView: React.FC = () => {
       <section className="bg-black/40 backdrop-blur-md border border-white/10 rounded-none p-4 space-y-3.5">
         <div className="flex items-center justify-between">
           <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500 font-mono font-medium">
-            // CURRENT_CLEARANCE
+            VIP LEVEL
           </span>
           <span className="text-[9px] font-mono text-zinc-400">
             TP: {user?.talent_points ?? 0} | PP: {user?.prop_points ?? 0}
@@ -203,9 +203,9 @@ export const BankView: React.FC = () => {
 
         <div className="py-1">
           <div className="text-3xl font-extrabold tracking-tight text-zinc-100 font-mono flex items-baseline justify-between">
-            <span>VIP LEVEL {vipNum}</span>
+            <span>VIP {vipNum}</span>
             <span className="text-xs text-zinc-500 font-normal font-mono">
-              FUND_RATIO {upgradeProgressPct}%
+              {upgradeProgressPct}% READY
             </span>
           </div>
           <div className="mt-1.5 w-full bg-white/5 h-1 border border-white/5">
@@ -221,13 +221,13 @@ export const BankView: React.FC = () => {
           onAsyncClick={() => upgradeVip()}
           className="w-full py-2.5 px-3 bg-white/5 border border-white/20 hover:bg-white/10 transition-colors text-zinc-200 font-mono text-xs tracking-wider uppercase font-semibold text-center rounded-none"
         >
-          UPGRADE_SYS [ $ {nextCost.toLocaleString()} ]
+          UPGRADE TO VIP {vipNum + 1} ($ {nextCost.toLocaleString()})
         </DebouncedButton>
 
         {discountPct > 0 && (
           <div className="text-amber-500/80 font-mono text-xs tracking-wide flex items-center space-x-1.5 pt-0.5">
             <span className="text-amber-500">&gt;&gt;</span>
-            <span>OVERRIDE: -{discountPct}% P06 DISCOUNT ACTIVE</span>
+            <span>P06 DISCOUNT: -{discountPct}% ACTIVE</span>
           </div>
         )}
       </section>
@@ -236,17 +236,17 @@ export const BankView: React.FC = () => {
       <section className="bg-black/40 backdrop-blur-md border border-white/10 rounded-none p-4 space-y-3">
         <div className="flex items-center justify-between border-b border-white/5 pb-2">
           <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500 font-mono font-medium">
-            // WEEKLY_LEDGER_TX
+            WEEKLY LEDGER
           </span>
           <span className="text-[9px] font-mono text-zinc-500 tracking-wider">
-            RESET: MON_07:00_HKT
+            RESET MON 07:00 HKT
           </span>
         </div>
 
         <div className="space-y-2 pt-1 font-mono text-xs">
           <div className="flex items-center justify-between">
             <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500">
-              // WK_INCOME
+              INCOME
             </span>
             <span className="font-mono text-emerald-400 font-medium tracking-wide">
               + $ {incomeAmount.toLocaleString()}
@@ -255,7 +255,7 @@ export const BankView: React.FC = () => {
 
           <div className="flex items-center justify-between">
             <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500">
-              // WK_OUTCOME
+              OUTCOME
             </span>
             <span className="font-mono text-rose-400 font-medium tracking-wide">
               - $ {outcomeAmount.toLocaleString()}
@@ -266,7 +266,7 @@ export const BankView: React.FC = () => {
 
           <div className="flex items-center justify-between">
             <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-400 font-semibold">
-              // WK_NET_PROFIT
+              WEEKLY NET
             </span>
             <span
               className={`font-mono font-bold tracking-wide ${
@@ -280,7 +280,7 @@ export const BankView: React.FC = () => {
 
         <div className="bg-black/60 p-3 mt-3 border border-white/5 rounded-none flex items-center justify-between">
           <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500 font-mono font-medium">
-            // TOTAL_FUNDS
+            TOTAL BANK
           </span>
           <span className="font-mono text-xl font-bold text-zinc-100 tracking-tight">
             $ {bankAmount.toLocaleString()}
@@ -292,10 +292,7 @@ export const BankView: React.FC = () => {
       <section className="bg-black/40 backdrop-blur-md border border-white/10 rounded-none p-4 space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500 font-mono font-medium">
-            // ACTIVE_ASSETS ({totalUsedSlots}/5)
-          </span>
-          <span className="text-[9px] font-mono text-zinc-500">
-            CYCLE_PURGE: 07:00_HKT
+            PROP BELT ({totalUsedSlots}/5)
           </span>
         </div>
 
@@ -427,7 +424,7 @@ export const BankView: React.FC = () => {
                 className="aspect-square border border-dashed border-white/10 bg-transparent p-1.5 flex flex-col items-center justify-center rounded-none"
               >
                 <span className="font-mono text-[9px] text-zinc-700 tracking-wider font-semibold">
-                  NULL
+                  EMPTY
                 </span>
               </div>
             );
@@ -446,7 +443,7 @@ export const BankView: React.FC = () => {
                 onClick={() => setSelectedPropUid(null)}
                 className="text-[10px] text-zinc-500 hover:text-zinc-300"
               >
-                [CLOSE X]
+                ✕
               </button>
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
@@ -458,7 +455,7 @@ export const BankView: React.FC = () => {
               (selectedProp.spied_targets?.length ?? 0) > 0 && (
                 <div className="space-y-1.5 border border-cyan-500/30 bg-cyan-950/20 p-2">
                   <div className="flex items-center justify-between text-[9px] text-cyan-400">
-                    <span>// ACTIVE_SPY_FEED (UNTIL 07:00 HKT)</span>
+                    <span>SPYING (UNTIL 07:00 HKT)</span>
                     <span>{formatCountdown(selectedProp.expires_at_0700)}</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -473,7 +470,7 @@ export const BankView: React.FC = () => {
                         }}
                         className="px-2.5 py-1.5 bg-cyan-500/20 border border-cyan-400 text-cyan-200 text-[10px] font-bold hover:bg-cyan-500/30"
                       >
-                        [👁️ LIVE_WATCH: {tName}]
+                        👁️ VIEW {tName}
                       </DebouncedButton>
                     ))}
                   </div>
@@ -487,14 +484,14 @@ export const BankView: React.FC = () => {
                   (selectedProp.tier === 'greater' ? 2 : 1))) && (
               <div className="space-y-1">
                 <label className="text-[9px] uppercase tracking-widest text-zinc-500">
-                  // SELECT_TARGET_AGENT
+                  TARGET PLAYER
                 </label>
                 <select
                   value={targetUsername}
                   onChange={(e) => setTargetUsername(e.target.value)}
                   className="w-full bg-zinc-900 border border-white/20 text-xs text-zinc-100 p-2 rounded-none focus:outline-none"
                 >
-                  <option value="">-- CHOOSE PLAYER --</option>
+                  <option value="">-- SELECT PLAYER --</option>
                   {targetablePlayers
                     .filter((p) => p.username !== user?.username)
                     .map((p) => (
@@ -509,7 +506,7 @@ export const BankView: React.FC = () => {
             {(selectedProp.prop_code === 'P04' || selectedProp.prop_code === 'P05') && (
               <div className="space-y-1">
                 <label className="text-[9px] uppercase tracking-widest text-zinc-500">
-                  // SELECT_MATURITY_DELAY
+                  DELAY
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(selectedProp.prop_code === 'P04' && selectedProp.tier === 'greater'
@@ -536,14 +533,14 @@ export const BankView: React.FC = () => {
             {selectedProp.prop_code === 'P08' && selectedProp.tier === 'greater' && (
               <div className="space-y-1">
                 <label className="text-[9px] uppercase tracking-widest text-zinc-500">
-                  // SELECT_TARGET_EVENT
+                  TARGET MATCH
                 </label>
                 <select
                   value={targetEventId}
                   onChange={(e) => setTargetEventId(e.target.value)}
                   className="w-full bg-zinc-900 border border-white/20 text-xs text-zinc-100 p-2 rounded-none focus:outline-none"
                 >
-                  <option value="">-- CHOOSE MATCH --</option>
+                  <option value="">-- SELECT MATCH --</option>
                   {matches
                     .filter((m) => !m.is_p08_boosted)
                     .map((m) => (
@@ -578,7 +575,7 @@ export const BankView: React.FC = () => {
                 }}
                 className="w-full py-2 bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-xs uppercase tracking-widest font-bold hover:bg-emerald-500/30"
               >
-                {selectedProp.prop_code === 'P10' ? 'LOCK_NEW_SPY_TARGET >>' : 'EXECUTE_ASSET >>'}
+                {selectedProp.prop_code === 'P10' ? 'LOCK TARGET >>' : 'USE PROP'}
               </DebouncedButton>
             )}
           </div>
@@ -589,18 +586,18 @@ export const BankView: React.FC = () => {
           <div className="mt-3 p-3 bg-zinc-900 border border-cyan-500/50 space-y-2 font-mono text-xs">
             <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
               <span className="text-cyan-400 font-bold">
-                // LIVE_SPY_FEED: {spyResultModal.target_username} (VIP {spyResultModal.target_vip})
+                SPY FEED: {spyResultModal.target_username} (VIP {spyResultModal.target_vip})
               </span>
               <button
                 type="button"
                 onClick={closeSpyModal}
                 className="text-[10px] text-zinc-400 hover:text-white"
               >
-                [MINIMIZE _]
+                ✕
               </button>
             </div>
             {spyResultModal.target_active_bets.length === 0 ? (
-              <p className="text-[11px] text-zinc-500">TARGET CURRENTLY HAS NO PENDING BETS.</p>
+              <p className="text-[11px] text-zinc-500">NO PENDING BETS.</p>
             ) : (
               <div className="space-y-1.5">
                 {spyResultModal.target_active_bets.map((b: any) => (

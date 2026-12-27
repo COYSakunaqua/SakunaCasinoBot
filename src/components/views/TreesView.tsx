@@ -58,7 +58,7 @@ export const TreesView: React.FC = () => {
   const talentRows = [
     {
       key: 'jackpot' as const,
-      label: 'JACKPOT // CRITICAL_MINT',
+      label: 'JACKPOT',
       mult: '20.0x FIXED',
       val: Number(talents.jackpot ?? 1.0),
       rule: '1.0% ~ 5.0%',
@@ -74,7 +74,7 @@ export const TreesView: React.FC = () => {
     },
     {
       key: 'lucky' as const,
-      label: 'LUCKY // SURGE_MULTIPLIER',
+      label: 'LUCKY',
       mult: '1.5x ~ 2.0x',
       val: Number(talents.lucky ?? 25.0),
       rule: '> 5.0%',
@@ -88,7 +88,7 @@ export const TreesView: React.FC = () => {
     },
     {
       key: 'normal' as const,
-      label: 'NORMAL // STANDARD_YIELD',
+      label: 'NORMAL',
       mult: '0.9x ~ 1.1x',
       val: Number(talents.normal ?? 50.0),
       rule: '> 5.0%',
@@ -102,7 +102,7 @@ export const TreesView: React.FC = () => {
     },
     {
       key: 'unlucky' as const,
-      label: 'UNLUCKY // DRAWDOWN_HAZARD',
+      label: 'UNLUCKY',
       mult: '0.4x ~ 0.7x',
       val: Number(talents.unlucky ?? 15.0),
       rule: '> 5.0%',
@@ -195,7 +195,7 @@ export const TreesView: React.FC = () => {
                 : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            [ 🎰 TALENT_TREE (TP:{tpCount}) ]
+            🎰 TALENT TREE (TP: {tpCount})
           </button>
 
           <button
@@ -207,7 +207,7 @@ export const TreesView: React.FC = () => {
                 : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            [ 🎲 PROP_TREE (PP:{ppCount}) ]
+            🎲 PROP TREE (PP: {ppCount})
           </button>
         </section>
 
@@ -217,11 +217,11 @@ export const TreesView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-emerald-500"></span>
                 <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-400 font-semibold">
-                  // DAILY_RNG_CALIBRATION
+                  DAILY RNG ODDS
                 </span>
               </div>
               <span className="px-2 py-0.5 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[9px] font-bold">
-                AVAILABLE_TP: {String(tpCount).padStart(2, '0')}
+                TP: {tpCount}
               </span>
             </div>
 
@@ -229,10 +229,10 @@ export const TreesView: React.FC = () => {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-[10px] uppercase tracking-widest text-cyan-400 font-bold">
-                    // REDRAW_BUFFER_POOL
+                    REDRAW POOL
                   </div>
                   <div className="text-[9px] text-zinc-500">
-                    HARD_FLOOR: &gt; 5.0% | CEILING: 15.0%
+                    LIMIT: &gt; 5.0% ~ 15.0%
                   </div>
                 </div>
                 <span className="text-lg font-extrabold text-cyan-300">
@@ -273,7 +273,7 @@ export const TreesView: React.FC = () => {
                       onAsyncClick={() => allocateTalent(row.key, 'aggressive')}
                       className="py-2 px-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[9px] font-bold uppercase tracking-wider text-center"
                     >
-                      [ +1.5% ATK (-1.5% RDW) ]
+                      +1.5% (-1.5% REDRAW)
                     </DebouncedButton>
 
                     <DebouncedButton
@@ -281,7 +281,7 @@ export const TreesView: React.FC = () => {
                       onAsyncClick={() => allocateTalent(row.key, 'defensive')}
                       className="py-2 px-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[9px] font-bold uppercase tracking-wider text-center"
                     >
-                      [ -2.0% DEF (+2.0% RDW) ]
+                      -2.0% (+2.0% REDRAW)
                     </DebouncedButton>
                   </div>
                 </div>
@@ -294,7 +294,7 @@ export const TreesView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-cyan-400"></span>
                 <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-400 font-semibold">
-                  // ARSENAL_DROP_MATRIX (SUM=100%)
+                  PROP DROP RATES (100%)
                 </span>
               </div>
               <button
@@ -302,14 +302,14 @@ export const TreesView: React.FC = () => {
                 onClick={() => setManualOpen(true)}
                 className="px-2 py-0.5 bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 text-[9px] font-bold hover:bg-cyan-500/25"
               >
-                [ ? PROP_CODEX ]
+                ? PROP INFO
               </button>
             </div>
 
             <div className="bg-zinc-950/90 border border-cyan-500/30 p-3 space-y-2.5">
               <div className="flex items-center justify-between text-[9px] uppercase tracking-widest text-zinc-400">
-                <span>// ZERO_SUM_SHIFT_CONSOLE</span>
-                <span className="text-cyan-300 font-bold">PP_AVAILABLE: {ppCount}</span>
+                <span>SHIFT RATES</span>
+                <span className="text-cyan-300 font-bold">PP: {ppCount}</span>
               </div>
               <div className="grid grid-cols-2 gap-2 text-[10px]">
                 <div className="p-2 bg-emerald-950/30 border border-emerald-500/40 flex items-center justify-between">
@@ -319,7 +319,7 @@ export const TreesView: React.FC = () => {
                   </strong>
                 </div>
                 <div className="p-2 bg-rose-950/30 border border-rose-500/40 flex items-center justify-between">
-                  <span className="text-zinc-400">DRAIN (-1%):</span>
+                  <span className="text-zinc-400">LOWER (-1%):</span>
                   <strong className="text-rose-300">
                     {decProp} ({decCurr}% &rarr; {decCurr - 1}%)
                   </strong>
@@ -331,7 +331,7 @@ export const TreesView: React.FC = () => {
                 onAsyncClick={() => allocatePropProbability(incProp, decProp)}
                 className="w-full py-2.5 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400 text-cyan-200 text-[10px] font-bold uppercase tracking-widest"
               >
-                COMMIT_ZERO_SUM_SHIFT [ COST: 1 PP &gt;&gt; ]
+                APPLY SHIFT (1 PP)
               </DebouncedButton>
             </div>
 
@@ -361,7 +361,7 @@ export const TreesView: React.FC = () => {
                         </span>
                       </div>
                       <div className="text-[9px] text-zinc-500">
-                        BOUND: {limitObj.min}% ~ {limitObj.max}% (BASE: {limitObj.base}%)
+                        RANGE: {limitObj.min}% ~ {limitObj.max}% (BASE {limitObj.base}%)
                       </div>
                     </div>
 
@@ -384,7 +384,7 @@ export const TreesView: React.FC = () => {
                             : 'bg-white/5 border-white/15 text-zinc-400 hover:text-white'
                         }`}
                       >
-                        [+1%]
+                        +1%
                       </button>
                       <button
                         type="button"
@@ -398,7 +398,7 @@ export const TreesView: React.FC = () => {
                             : 'bg-white/5 border-white/15 text-zinc-400 hover:text-white'
                         }`}
                       >
-                        [-1%]
+                        -1%
                       </button>
                     </div>
                   </div>
@@ -411,7 +411,7 @@ export const TreesView: React.FC = () => {
               onClick={() => setShowResetConfirm(true)}
               className="w-full py-2.5 bg-white/5 hover:bg-rose-950/30 border border-white/15 hover:border-rose-500/40 text-zinc-400 hover:text-rose-300 text-[9px] uppercase tracking-wider transition-colors"
             >
-              [ ↺ FREE_RESET_TO_FACTORY_DEFAULTS (RESETS SPENT_PP TO 0) ]
+              ↺ RESET TO DEFAULTS (NO PP REFUND)
             </button>
           </section>
         )}
@@ -420,9 +420,9 @@ export const TreesView: React.FC = () => {
       <aside className="fixed bottom-12 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-30 bg-zinc-950/95 backdrop-blur-md border-t border-white/15 px-3 py-2 space-y-1.5 shadow-[0_-4px_16px_rgba(0,0,0,0.8)] font-mono">
         <div className="flex items-center justify-between text-[9px] tracking-wider">
           <span className="text-zinc-400 uppercase tracking-widest">
-            // TACTICAL_BELT ({totalUsedSlots}/5) - TAP P03 FOR +TP
+            PROP BELT ({totalUsedSlots}/5)
           </span>
-          <span className="text-emerald-400 font-semibold">[HOTKEY_ACT]</span>
+          <span className="text-emerald-400 font-semibold">TAP TO USE</span>
         </div>
 
         <div className="grid grid-cols-5 gap-1.5">
@@ -511,7 +511,7 @@ export const TreesView: React.FC = () => {
                 key={`empty-${index}`}
                 className="border border-dashed border-white/10 bg-transparent px-2 py-1.5 flex items-center justify-center text-[9px] text-zinc-700 select-none"
               >
-                NULL
+                EMPTY
               </div>
             );
           })}
@@ -528,7 +528,7 @@ export const TreesView: React.FC = () => {
                 onClick={() => setSelectedPropUid(null)}
                 className="text-[10px] text-zinc-400 hover:text-white"
               >
-                [CLOSE X]
+                ✕
               </button>
             </div>
 
@@ -546,7 +546,7 @@ export const TreesView: React.FC = () => {
                       }}
                       className="px-2 py-1 bg-cyan-500/20 border border-cyan-400 text-cyan-200 text-[10px] font-bold"
                     >
-                      [👁️ WATCH: {tName}]
+                      👁️ VIEW {tName}
                     </DebouncedButton>
                   ))}
                 </div>
@@ -561,7 +561,7 @@ export const TreesView: React.FC = () => {
                 onChange={(e) => setTargetUsername(e.target.value)}
                 className="w-full bg-zinc-900 border border-white/20 text-xs text-zinc-100 p-1.5"
               >
-                <option value="">-- CHOOSE TARGET AGENT --</option>
+                <option value="">-- SELECT PLAYER --</option>
                 {targetablePlayers
                   .filter((p) => p.username !== user?.username)
                   .map((p) => (
@@ -600,7 +600,7 @@ export const TreesView: React.FC = () => {
                 onChange={(e) => setTargetEventId(e.target.value)}
                 className="w-full bg-zinc-900 border border-white/20 text-xs text-zinc-100 p-1.5"
               >
-                <option value="">-- CHOOSE MATCH FOR 1.5X BOOST --</option>
+                <option value="">-- SELECT MATCH (1.5X BOOST) --</option>
                 {matches
                   .filter((m) => !m.is_p08_boosted)
                   .map((m) => (
@@ -631,7 +631,7 @@ export const TreesView: React.FC = () => {
                 }}
                 className="w-full py-1.5 bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[10px] uppercase font-bold"
               >
-                EXECUTE_ASSET &gt;&gt;
+                USE PROP
               </DebouncedButton>
             )}
           </div>
@@ -640,13 +640,13 @@ export const TreesView: React.FC = () => {
         {spyResultModal && (
           <div className="pt-2 border-t border-cyan-500/40 space-y-1.5 text-[10px]">
             <div className="flex items-center justify-between text-cyan-400 font-bold">
-              <span>// LIVE_SPY: {spyResultModal.target_username}</span>
+              <span>SPY FEED: {spyResultModal.target_username}</span>
               <button type="button" onClick={closeSpyModal} className="text-zinc-400">
-                [X]
+                ✕
               </button>
             </div>
             {spyResultModal.target_active_bets.length === 0 ? (
-              <div className="text-zinc-500">NO ACTIVE PENDING BETS.</div>
+              <div className="text-zinc-500">NO PENDING BETS.</div>
             ) : (
               spyResultModal.target_active_bets.map((b: any) => (
                 <div
@@ -677,21 +677,21 @@ export const TreesView: React.FC = () => {
           >
             <div className="flex items-center justify-between border-b border-rose-500/30 pb-2">
               <span className="text-xs font-bold uppercase tracking-wider text-rose-400">
-                ⚠ WARNING // RESET_PROP_PROBABILITIES
+                ⚠ RESET PROP RATES
               </span>
               <button
                 type="button"
                 onClick={() => setShowResetConfirm(false)}
                 className="text-[10px] text-zinc-400 hover:text-white"
               >
-                [X]
+                ✕
               </button>
             </div>
 
             <div className="space-y-2 text-xs text-zinc-200 leading-relaxed">
               <p>確定要將所有道具的掉落機率重置為初始預設值嗎？</p>
               <p className="text-rose-300 font-bold">
-                注意：已消耗的 PP 點數不予退還（僅會將 spent_prop_points 歸零），此操作無法復原。
+                注意：已消耗的 PP 點數不會退還，此操作無法復原。
               </p>
             </div>
 
@@ -701,7 +701,7 @@ export const TreesView: React.FC = () => {
                 onClick={() => setShowResetConfirm(false)}
                 className="py-2 bg-white/5 hover:bg-white/10 border border-white/20 text-zinc-300 text-[10px] font-bold uppercase tracking-wider transition-colors"
               >
-                [ 取消 ]
+                取消
               </button>
               <DebouncedButton
                 onAsyncClick={async () => {
@@ -710,7 +710,7 @@ export const TreesView: React.FC = () => {
                 }}
                 className="py-2 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500 text-rose-300 text-[10px] font-bold uppercase tracking-wider"
               >
-                [ 確認重置 ]
+                確認重置
               </DebouncedButton>
             </div>
           </div>

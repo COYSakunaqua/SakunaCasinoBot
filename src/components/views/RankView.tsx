@@ -55,7 +55,7 @@ export const RankView: React.FC = () => {
 
         <div className="flex items-center justify-between">
           <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-500 font-mono flex items-center gap-1.5">
-            <span className="text-rose-400/80">■</span> // TREASURY_RESERVE_POOL
+            <span className="text-rose-400/80">■</span> TREASURY
           </span>
           <div
             className={`flex items-center gap-1.5 px-2 py-0.5 text-[9px] font-mono tracking-wider border ${
@@ -73,10 +73,10 @@ export const RankView: React.FC = () => {
             ></span>
             <span>
               {isBloodMoon
-                ? 'BLOOD_MOON: ACTIVE'
+                ? 'BLOOD MOON: ACTIVE'
                 : isHornForced
-                ? 'HORN_LOCKED: 07:00'
-                : 'BLOOD_MOON: STANDBY'}
+                ? 'BLOOD MOON: 07:00'
+                : 'BLOOD MOON: STANDBY'}
             </span>
           </div>
         </div>
@@ -85,15 +85,15 @@ export const RankView: React.FC = () => {
           <div className="text-2xl font-bold font-mono text-zinc-100 tracking-tight flex items-baseline justify-between">
             <span>$ {treasuryBank.toLocaleString()}</span>
             <span className="text-[10px] font-mono text-amber-400 font-normal">
-              CHAMP_10%_CUT: $ {treasury10Pct.toLocaleString()}
+              1ST BONUS (10%): $ {treasury10Pct.toLocaleString()}
             </span>
           </div>
           <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 tracking-wide">
             <span>
-              FEVER_THRESHOLD:{' '}
+              BLOOD MOON GOAL:{' '}
               <span className="text-rose-300">$ {feverThreshold.toLocaleString()}</span>
             </span>
-            <span className="text-rose-400 font-semibold">[ {feverPct}% REACHED ]</span>
+            <span className="text-rose-400 font-semibold">{feverPct}%</span>
           </div>
         </div>
 
@@ -107,9 +107,9 @@ export const RankView: React.FC = () => {
         </div>
 
         <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[9px] font-mono text-zinc-500 uppercase tracking-wider">
-          <span>// DAILY_SETTLE: 07:00 HKT</span>
+          <span>DAILY SETTLE: 07:00 HKT</span>
           <span className="text-zinc-600">|</span>
-          <span>WK_PODIUM: MON 07:00 HKT</span>
+          <span>WEEKLY PAYOUT: MON 07:00 HKT</span>
         </div>
       </section>
 
@@ -117,10 +117,10 @@ export const RankView: React.FC = () => {
       <section className="bg-black/40 backdrop-blur-md border border-white/10 rounded-none p-3 space-y-2">
         <div className="flex items-center justify-between text-[9px] font-mono">
           <span className="uppercase tracking-[0.2em] text-zinc-500">
-            // CALLSIGN_ID: <strong className="text-zinc-200">{user?.username || 'UNBOUND'}</strong>
+            USERNAME: <strong className="text-zinc-200">{user?.username || 'UNBOUND'}</strong>
           </span>
           <span className={isCallsignLockedThisWeek ? 'text-rose-400/90' : 'text-emerald-400/90'}>
-            {isCallsignLockedThisWeek ? '[QUOTA: 0/1 UNTIL MON 07:00]' : '[QUOTA: 1/1 AVAILABLE]'}
+            {isCallsignLockedThisWeek ? 'LOCKED UNTIL MON 07:00' : '1 CHANGE LEFT (PER WEEK)'}
           </span>
         </div>
 
@@ -134,7 +134,7 @@ export const RankView: React.FC = () => {
             placeholder={
               isCallsignLockedThisWeek
                 ? 'Locked until Mon 07:00 HKT...'
-                : 'Enter new callsign (2-20 chars)...'
+                : 'New username (2-20 chars)...'
             }
             maxLength={20}
             className="flex-1 bg-zinc-900 border border-white/15 px-2.5 py-1.5 font-mono text-xs text-zinc-100 rounded-none focus:outline-none focus:border-emerald-500/50 disabled:opacity-50"
@@ -148,7 +148,7 @@ export const RankView: React.FC = () => {
             }}
             className="bg-white/5 hover:bg-white/10 border border-white/20 px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-zinc-200 shrink-0 rounded-none"
           >
-            [ UPDATE_ID ]
+            UPDATE
           </DebouncedButton>
         </form>
       </section>
@@ -159,7 +159,7 @@ export const RankView: React.FC = () => {
           <div className="flex items-center gap-2">
             <span className="text-emerald-400 text-xs">■</span>
             <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-400 font-mono font-bold">
-              // LEADERBOARD_MATRIX
+              LEADERBOARD
             </span>
           </div>
           <div className="flex items-center gap-1">
@@ -172,7 +172,7 @@ export const RankView: React.FC = () => {
                   : 'bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-500'
               }`}
             >
-              [ 🏆 WK_SCORE (NET/VIP²) ]
+              🏆 WEEKLY SCORE
             </button>
             <button
               type="button"
@@ -183,7 +183,7 @@ export const RankView: React.FC = () => {
                   : 'bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-500'
               }`}
             >
-              [ 💰 TOTAL_BANK ]
+              💰 TOTAL BANK
             </button>
           </div>
         </div>
@@ -191,13 +191,13 @@ export const RankView: React.FC = () => {
         {/* Sub-banner: Top 3 Podium Bounty Rules */}
         <div className="bg-amber-500/10 border border-amber-500/30 p-2 text-[9px] font-mono text-amber-200 space-y-1">
           <div className="flex items-center justify-between text-amber-300 font-bold">
-            <span>&gt;&gt; TOP_3_PODIUM (REQ: BET_NET &gt; 0 | QUALIFIED N={posPlayersCount})</span>
+            <span>TOP 3 REWARDS (BET NET &gt; $0 • N={posPlayersCount})</span>
             <span>MON 07:00 HKT</span>
           </div>
           <div className="text-zinc-400 leading-relaxed">
-            🥇1ST: $10k*VIP*N + 10% Treasury + GRT_Prop(+2PP if full) + 2TP
+            🥇1ST: $10k×VIP×N + 10% Treasury + Greater Prop (+2 PP if full) + 2 TP
             <br />
-            🥈2ND: $5k*VIP*N + WKR_Prop(+1PP if full) + 1TP | 🥉3RD: $2.5k*VIP*N + 1(PP/TP)
+            🥈2ND: $5k×VIP×N + Weaker Prop (+1 PP if full) + 1 TP | 🥉3RD: $2.5k×VIP×N + 1 TP/PP
           </div>
         </div>
 
@@ -205,12 +205,11 @@ export const RankView: React.FC = () => {
         <div className="space-y-1.5 font-mono max-h-[380px] overflow-y-auto pr-1">
           {sortedLeaderboard.length === 0 ? (
             <div className="p-4 text-center text-xs text-zinc-500 border border-dashed border-white/10">
-              // NO_ACTIVE_AGENTS_FOUND
+              NO PLAYERS YET
             </div>
           ) : (
             sortedLeaderboard.map((entry) => {
               const rankStr = String(entry.rank).padStart(2, '0');
-              const vipStr = String(entry.vip).padStart(2, '0');
               const streakStr = String(entry.streak).padStart(2, '0');
               const betNet = entry.weekly_net ?? 0;
               const wScore = entry.weighted_score ?? 0;
@@ -257,11 +256,11 @@ export const RankView: React.FC = () => {
                         </span>
                         {entry.is_me && (
                           <span className="text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-1 py-0 font-semibold">
-                            [YOU]
+                            YOU
                           </span>
                         )}
                         <span className="text-[9px] px-1 py-0 border bg-white/5 text-zinc-400 border-white/10">
-                          VIP_{vipStr}
+                          VIP {entry.vip}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 text-[9px] text-zinc-500">
@@ -278,7 +277,7 @@ export const RankView: React.FC = () => {
                         </span>
                         <span>•</span>
                         <span>
-                          BET_NET: {betNet >= 0 ? '+$' : '-$'}
+                          BET NET: {betNet >= 0 ? '+$' : '-$'}
                           {Math.abs(betNet).toLocaleString()}
                         </span>
                       </div>

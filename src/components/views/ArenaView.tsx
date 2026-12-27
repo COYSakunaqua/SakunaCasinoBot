@@ -242,30 +242,30 @@ export const ArenaView: React.FC = () => {
             <div className="flex items-center gap-2">
               <span className="w-1.5 h-1.5 bg-amber-500"></span>
               <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-400 font-semibold">
-                // NUCLEAR_MYSTERY_SNIPER{' '}
-                <span className="text-amber-400/90">(VIP_5+)</span>
+                MYSTERY BOX{' '}
+                <span className="text-amber-400/90">(VIP 5+)</span>
               </span>
             </div>
             <span className="text-[9px] tracking-wider px-2 py-0.5 bg-amber-500/10 border border-amber-500/30 text-amber-300">
               {isMysteryUnlocked
-                ? `QUOTA: ${remainingMysteryQuota}/${maxMysteryQuota} REMAINING`
-                : 'LOCKED (VIP < 5)'}
+                ? `LEFT: ${remainingMysteryQuota}/${maxMysteryQuota}`
+                : 'VIP 5+ ONLY'}
             </span>
           </div>
 
           <div className="bg-zinc-950/70 border border-white/5 p-3 flex flex-col gap-2">
             <div className="flex items-baseline justify-between">
               <span className="text-[10px] uppercase tracking-[0.15em] text-zinc-500">
-                // ROLL_COST {streakNum >= 7 ? '(7D_STREAK 2X)' : ''}
+                COST {streakNum >= 7 ? '(7D STREAK 2X)' : ''}
               </span>
               <span className="text-sm font-bold text-zinc-100 tracking-wide">
                 $ {mysteryRollCost.toLocaleString()}{' '}
-                <span className="text-[10px] text-zinc-500 font-normal">/ ROLL</span>
+                <span className="text-[10px] text-zinc-500 font-normal">/ BOX</span>
               </span>
             </div>
             <div className="h-px bg-white/5 border-t border-dashed border-white/10"></div>
             <div className="flex items-center justify-between text-[10px]">
-              <span className="text-zinc-500 uppercase tracking-widest">// MULTIPLIER_SPREAD</span>
+              <span className="text-zinc-500 uppercase tracking-widest">ODDS RANGE</span>
               <div className="text-right">
                 <span className="text-zinc-200 font-bold">1.5x ~ 5.0x</span>
                 <div className="text-[9px] text-rose-400 font-semibold tracking-tight">
@@ -286,10 +286,10 @@ export const ArenaView: React.FC = () => {
           >
             <span>
               {!isMysteryUnlocked
-                ? '[ 🔒 CLEARANCE_LOCKED: REQ VIP_5+ ]'
+                ? '🔒 UNLOCKS AT VIP 5'
                 : remainingMysteryQuota <= 0
-                ? '[ DAILY_QUOTA_EXHAUSTED ]'
-                : '[ DEPLOY_MYSTERY_SNIPER >> ]'}
+                ? 'DAILY LIMIT REACHED'
+                : 'OPEN MYSTERY BOX >>'}
             </span>
           </DebouncedButton>
         </section>
@@ -306,7 +306,7 @@ export const ArenaView: React.FC = () => {
                   : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              [ ALL ({matches.length}) ]
+              ALL ({matches.length})
             </button>
 
             {availableLeagues.map((lg) => (
@@ -320,7 +320,7 @@ export const ArenaView: React.FC = () => {
                     : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                [ {lg} ]
+                {lg}
               </button>
             ))}
           </div>
@@ -335,7 +335,7 @@ export const ArenaView: React.FC = () => {
                   : 'bg-white/5 border-white/15 text-amber-400/80 hover:text-amber-300'
               }`}
             >
-              [ 📋 LAST_10_BETS ({myBets.length}) ]
+              📋 RECENT ({myBets.length})
             </button>
           </div>
         </section>
@@ -347,7 +347,7 @@ export const ArenaView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-amber-400"></span>
                 <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-300 font-semibold">
-                  // LAST_10_COMBAT_RECORDS (SETTLED &amp; PENDING)
+                  RECENT BETS (LAST 10)
                 </span>
               </div>
               <span className="text-[9px] text-zinc-500">PAID / INCOME / NET</span>
@@ -355,7 +355,7 @@ export const ArenaView: React.FC = () => {
 
             {myBets.length === 0 ? (
               <div className="p-6 text-center text-zinc-500 border border-dashed border-white/10">
-                // NO_BETTING_RECORDS_FOUND
+                NO BETS YET
               </div>
             ) : (
               <div className="space-y-2">
@@ -378,7 +378,7 @@ export const ArenaView: React.FC = () => {
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5 truncate">
                           {bet.is_mystery_box && (
-                            <span className="text-amber-400 font-bold text-[10px]">[🎁 BOX]</span>
+                            <span className="text-amber-400 font-bold text-[10px]">🎁 BOX</span>
                           )}
                           <span className="text-[10px] text-zinc-400">[{bet.league || 'MATCH'}]</span>
                           <span className="text-[11px] font-bold text-zinc-100 truncate">
@@ -412,7 +412,7 @@ export const ArenaView: React.FC = () => {
                       <div className="grid grid-cols-2 gap-2 bg-black/50 p-2 border border-white/5 text-[10px]">
                         <div>
                           <span className="text-zinc-500 block text-[9px]">
-                            {isPending ? '// EST_INCOME' : '// ACTUAL_INCOME'}
+                            {isPending ? 'EST. PAYOUT' : 'PAYOUT'}
                           </span>
                           <span className="font-bold text-zinc-100">
                             + $ {incAmt.toLocaleString()}
@@ -420,7 +420,7 @@ export const ArenaView: React.FC = () => {
                         </div>
                         <div className="text-right">
                           <span className="text-zinc-500 block text-[9px]">
-                            {isPending ? '// EST_NET_PROFIT' : '// FINAL_NET'}
+                            {isPending ? 'EST. PROFIT' : 'NET PROFIT'}
                           </span>
                           <span
                             className={`font-bold ${
@@ -449,7 +449,7 @@ export const ArenaView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-emerald-500"></span>
                 <h2 className="text-[10px] uppercase tracking-[0.2em] text-zinc-500 font-semibold">
-                  // ACTIVE_ORACLE_MARKETS (A2_CURVE_90MIN)
+                  LIVE MATCHES (90 MIN)
                 </h2>
               </div>
               <span className="text-[9px] text-zinc-500 tracking-widest">
@@ -458,12 +458,12 @@ export const ArenaView: React.FC = () => {
             </div>
 
             <div className="px-2.5 py-1.5 bg-orange-500/10 border border-orange-500/30 text-[10px] text-orange-200/90 leading-snug">
-              📋 <strong className="text-orange-300">首發名單規則提醒</strong>：開賽前 <strong>75 分鐘</strong>內盤口賠率會自動下調，提早下注可鎖定原價（核動力盲盒豁免）。
+              <strong className="text-orange-300">Starting XI</strong>：開賽前 <strong>75 分鐘</strong>內賠率會下調 📉
             </div>
 
             {filteredMatches.length === 0 ? (
               <div className="p-6 text-center text-zinc-500 border border-dashed border-white/10">
-                // NO_ACTIVE_MARKETS_IN_THIS_CATEGORY
+                NO OPEN MATCHES
               </div>
             ) : (
               filteredMatches.map((match: MatchEvent) => {
@@ -514,14 +514,14 @@ export const ArenaView: React.FC = () => {
                         )}
                         {isMysteryLocked ? (
                           <span className="text-[9px] px-1.5 py-0.5 bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold">
-                            [🎁 BOX_LOCKED]
+                            🎁 BOX LOCKED
                           </span>
                         ) : !isBoosted && lockedSide ? (
                           <span
                             className="text-[9px] text-emerald-400 max-w-[140px] truncate inline-block align-bottom"
-                            title={`LOCKED: ${getChoiceLabel(matchTitle, lockedSide)}`}
+                            title={`PICKED: ${getChoiceLabel(matchTitle, lockedSide)}`}
                           >
-                            [LOCKED: {getChoiceLabel(matchTitle, lockedSide)}]
+                            PICKED: {getChoiceLabel(matchTitle, lockedSide)}
                           </span>
                         ) : null}
                       </div>
@@ -611,13 +611,13 @@ export const ArenaView: React.FC = () => {
                       >
                         <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
                           <span className="truncate">
-                            // STAKE_ALLOCATION [{getChoiceLabel(matchTitle, selectedChoice)}] @{' '}
+                            BET ON {getChoiceLabel(matchTitle, selectedChoice)} @{' '}
                             <strong className="text-emerald-400">
                               {betPreview.effectiveOdds.toFixed(2)}x
                             </strong>
                           </span>
                           <span className="text-zinc-300 shrink-0">
-                            BAL: $ {bankAmount.toLocaleString()}
+                            BANK: $ {bankAmount.toLocaleString()}
                           </span>
                         </div>
 
@@ -678,7 +678,7 @@ export const ArenaView: React.FC = () => {
                                   : 'bg-white/5 hover:bg-white/10 border-white/20 text-zinc-200'
                               }`}
                             >
-                              [ 🔥 ALL-IN ]
+                              🔥 ALL-IN
                             </button>
                           </div>
                         </div>
@@ -687,7 +687,7 @@ export const ArenaView: React.FC = () => {
                         <div className="grid grid-cols-2 gap-2 bg-black/60 p-2 border border-white/10 text-[10px]">
                           <div>
                             <span className="text-zinc-500 block text-[9px]">
-                              // EXPECTED_INCOME (PAYOUT)
+                              EST. PAYOUT
                             </span>
                             <span className="text-zinc-100 font-bold">
                               $ {betPreview.estIncome.toLocaleString()}
@@ -695,7 +695,7 @@ export const ArenaView: React.FC = () => {
                           </div>
                           <div className="text-right">
                             <span className="text-zinc-500 block text-[9px]">
-                              // EXPECTED_NET (PROFIT)
+                              EST. PROFIT
                             </span>
                             <span className="text-emerald-400 font-bold">
                               + $ {Math.max(0, betPreview.estNet).toLocaleString()}
@@ -722,9 +722,9 @@ export const ArenaView: React.FC = () => {
                           }}
                           className="w-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/80 text-emerald-300 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2"
                         >
-                          <span>LOCK_POSITION</span>
+                          <span>PLACE BET</span>
                           <span className="text-emerald-400">
-                            [ NET: +$ {Math.max(0, betPreview.estNet).toLocaleString()} ]
+                            (+$ {Math.max(0, betPreview.estNet).toLocaleString()})
                           </span>
                         </DebouncedButton>
                       </form>
@@ -741,9 +741,9 @@ export const ArenaView: React.FC = () => {
       <aside className="fixed bottom-12 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-30 bg-zinc-950/95 backdrop-blur-md border-t border-white/15 px-3 py-2 space-y-1.5 shadow-[0_-4px_16px_rgba(0,0,0,0.8)] font-mono">
         <div className="flex items-center justify-between text-[9px] tracking-wider">
           <span className="text-zinc-400 uppercase tracking-widest">
-            // TACTICAL_BELT ({totalUsedSlots}/5) - TAP TO DEPLOY P08 / P10
+            PROP BELT ({totalUsedSlots}/5)
           </span>
-          <span className="text-emerald-400 font-semibold">[HOTKEY_ACT]</span>
+          <span className="text-emerald-400 font-semibold">TAP TO USE</span>
         </div>
 
         <div className="grid grid-cols-5 gap-1.5">
@@ -832,7 +832,7 @@ export const ArenaView: React.FC = () => {
                 key={`empty-${index}`}
                 className="border border-dashed border-white/10 bg-transparent px-2 py-1.5 flex items-center justify-center text-[9px] text-zinc-700 select-none"
               >
-                NULL
+                EMPTY
               </div>
             );
           })}
@@ -850,7 +850,7 @@ export const ArenaView: React.FC = () => {
                 onClick={() => setSelectedPropUid(null)}
                 className="text-[10px] text-zinc-400 hover:text-white"
               >
-                [CLOSE X]
+                ✕
               </button>
             </div>
 
@@ -868,7 +868,7 @@ export const ArenaView: React.FC = () => {
                       }}
                       className="px-2 py-1 bg-cyan-500/20 border border-cyan-400 text-cyan-200 text-[10px] font-bold"
                     >
-                      [👁️ WATCH: {tName}]
+                      👁️ VIEW {tName}
                     </DebouncedButton>
                   ))}
                 </div>
@@ -883,7 +883,7 @@ export const ArenaView: React.FC = () => {
                 onChange={(e) => setTargetUsername(e.target.value)}
                 className="w-full bg-zinc-900 border border-white/20 text-xs text-zinc-100 p-1.5"
               >
-                <option value="">-- CHOOSE TARGET AGENT --</option>
+                <option value="">-- SELECT PLAYER --</option>
                 {targetablePlayers
                   .filter((p) => p.username !== user?.username)
                   .map((p) => (
@@ -922,7 +922,7 @@ export const ArenaView: React.FC = () => {
                 onChange={(e) => setTargetEventId(e.target.value)}
                 className="w-full bg-zinc-900 border border-white/20 text-xs text-zinc-100 p-1.5"
               >
-                <option value="">-- CHOOSE MATCH FOR 1.5X BOOST --</option>
+                <option value="">-- SELECT MATCH (1.5X BOOST) --</option>
                 {matches
                   .filter((m) => !m.is_p08_boosted)
                   .map((m) => (
@@ -953,7 +953,7 @@ export const ArenaView: React.FC = () => {
                 }}
                 className="w-full py-1.5 bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 text-[10px] uppercase font-bold"
               >
-                EXECUTE_ASSET &gt;&gt;
+                USE PROP
               </DebouncedButton>
             )}
           </div>
@@ -963,13 +963,13 @@ export const ArenaView: React.FC = () => {
         {spyResultModal && (
           <div className="pt-2 border-t border-cyan-500/40 space-y-1.5 text-[10px]">
             <div className="flex items-center justify-between text-cyan-400 font-bold">
-              <span>// LIVE_SPY: {spyResultModal.target_username}</span>
+              <span>SPY FEED: {spyResultModal.target_username}</span>
               <button type="button" onClick={closeSpyModal} className="text-zinc-400">
-                [X]
+                ✕
               </button>
             </div>
             {spyResultModal.target_active_bets.length === 0 ? (
-              <div className="text-zinc-500">NO ACTIVE PENDING BETS.</div>
+              <div className="text-zinc-500">NO PENDING BETS.</div>
             ) : (
               spyResultModal.target_active_bets.map((b: any) => (
                 <div key={b.bet_id} className="flex justify-between items-center gap-2 bg-black/60 p-1.5 border border-white/10">

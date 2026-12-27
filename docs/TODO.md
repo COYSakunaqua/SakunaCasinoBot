@@ -21,14 +21,14 @@
   * 說明：於 iOS Safari、Android Chrome 與桌面瀏覽器走查完整玩家旅程（創世金鑰登入、新手 `'0000'` 入口、每日簽到、下注、盲盒、戰術腰帶道具、PWA 安裝與 [sw.js](file:///c:/Users/okop6/SakunaBot/public/sw.js) 更新後不快取舊版 `/api/*` 回應）。
 * **[x] P2.5-F：自動化失敗告警機制 (`🤖`)**
   * 狀態：已實作 `send_alert_webhook()` 與 [daily-settlement.yml](file:///c:/Users/okop6/SakunaBot/.github/workflows/daily-settlement.yml) 失敗告警並通過單元測試；已實測發送 Discord Webhook（HTTP `204`）、確認 Render 與 GitHub Secrets 之 `ALERT_WEBHOOK_URL` 就緒，且已於線上觸發 GitHub Actions Run `50338639354` 驗證通過（`"status": "success"`、`"error": null`、`new_matches_opened: 11`）。
-* **[ ] 全站 UI 文案校對與修正 (`👤`)**
+* **[x] 全站 UI 文案校對與修正 (`👤`)**
   * 說明：逐頁修正主畫面文案（取代隨機生成的 AI 術語，改為符合玩家語感的指定用詞）。
     * [x] 登入／註冊頁（`AuthBridge.tsx`）
-    * [ ] 全域框架（Header / Bottom Nav / PWA 提示）
-    * [ ] `RANK` 頁（`RankView.tsx`）
-    * [ ] `BANK` 頁（`BankView.tsx`）
-    * [ ] `ARENA` 頁（`ArenaView.tsx`）
-    * [ ] `TREES` 頁（`TreesView.tsx`）
+    * [x] 全域框架（Header / Bottom Nav / PWA 提示）
+    * [x] `RANK` 頁（`RankView.tsx`）
+    * [x] `BANK` 頁（`BankView.tsx`）
+    * [x] `ARENA` 頁（`ArenaView.tsx`）
+    * [x] `TREES` 頁（`TreesView.tsx`）
 
 ---
 

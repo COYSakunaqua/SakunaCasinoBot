@@ -122,7 +122,7 @@ export function PwaInstallControl({ variant = 'header' }: PwaInstallControlProps
             onClick={handleInstallClick}
             className="w-full py-2.5 px-3 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold tracking-wider flex items-center justify-center gap-2 transition-colors"
           >
-            <span>[ ⬇ 安裝 CasinOYS 到主畫面 (APP) ]</span>
+            <span>⬇ 安裝 CasinOYS 到主畫面</span>
           </button>
         </div>
       )}
@@ -139,17 +139,17 @@ export function PwaInstallControl({ variant = 'header' }: PwaInstallControlProps
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <span className="text-xs font-bold text-emerald-400 tracking-wider">
                 {platform === 'ios'
-                  ? '// iOS 安裝指南 (PWA)'
+                  ? 'iOS 安裝教學'
                   : platform === 'android'
-                  ? '// ANDROID 安裝指南 (PWA)'
-                  : '// DESKTOP 安裝指南 (PWA)'}
+                  ? 'Android 安裝教學'
+                  : '桌面版安裝教學'}
               </span>
               <button
                 type="button"
                 onClick={() => setShowInstallGuide(false)}
                 className="px-2 py-0.5 bg-white/5 hover:bg-white/15 border border-white/15 text-[10px] text-zinc-300"
               >
-                [CLOSE X]
+                ✕
               </button>
             </div>
 
@@ -208,7 +208,7 @@ export function PwaInstallControl({ variant = 'header' }: PwaInstallControlProps
               onClick={() => setShowInstallGuide(false)}
               className="w-full py-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold tracking-wider"
             >
-              [ 我知道了 ]
+              我知道了
             </button>
           </div>
         </div>
