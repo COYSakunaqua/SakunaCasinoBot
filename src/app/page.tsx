@@ -11,6 +11,7 @@ import { AuthBridge } from '@/components/views/AuthBridge';
 import { TacticalManualModal } from '@/components/TacticalManualModal';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PwaInstallControl } from '@/components/PwaInstallPrompt';
+import { DiscordInviteButton } from '@/components/DiscordInviteButton';
 import { ViewState } from '@/types/casino';
 
 export default function HomePage() {
@@ -340,6 +341,7 @@ export default function HomePage() {
               </button>
             )}
             <PwaInstallControl variant="header" />
+            <DiscordInviteButton variant="header" />
             <button
               type="button"
               onClick={() => setManualOpen(true)}
@@ -385,6 +387,7 @@ export default function HomePage() {
       {!isAuthenticated || currentView === 'AUTH' ? (
         <>
           <AuthBridge />
+          <DiscordInviteButton variant="banner" />
           <PwaInstallControl variant="banner" />
         </>
       ) : currentView === 'RANK' ? (

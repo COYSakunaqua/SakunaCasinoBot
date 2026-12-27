@@ -34,8 +34,8 @@
 
 ## 🟡 本週衝刺加分項（Nice-to-Have）
 
-* **[ ] App 內新增 Discord 快速入口按鈕 (`🤖` + `👤` 提供邀請連結)**
-  * 說明：於 App 介面（例如頂部 Header、登入頁 `AuthBridge.tsx` 或說明視窗）新增一鍵前往 Discord 伺服器的按鈕，方便玩家（特別是新加入的玩家）快速加入社群與接收公告。
+* **[x] App 內新增 Discord 快速入口按鈕 (`🤖` + `👤` 提供邀請連結)**
+  * 說明：已新增 [DiscordInviteButton.tsx](file:///c:/Users/okop6/SakunaBot/src/components/DiscordInviteButton.tsx) 並掛載於登入頁下方與頂部 Header（連結：`https://discord.gg/fzpHdvTNnm`，亦支援 `NEXT_PUBLIC_DISCORD_INVITE_URL` 覆寫）。
 * **[ ] 實作 Supabase Realtime 即時全域跑馬燈 (`🤖`)**
   * 說明：串接 Supabase Realtime，於前端即時推播血月觸發、週冠誕生與大獎通知。
 * **[ ] 新功能解鎖時向玩家介紹引導 (Feature Unlock Onboarding) (`👤`)**
