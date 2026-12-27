@@ -38,10 +38,22 @@ export default function HomePage() {
   const [settleChoice, setSettleChoice] = useState<'A' | 'B' | 'C'>('A');
   const [grantPropCode, setGrantPropCode] = useState<string>('P08');
   const [grantPropTier, setGrantPropTier] = useState<'greater' | 'weaker'>('greater');
+  const [nowMs, setNowMs] = useState<number>(Date.now());
 
   useEffect(() => {
     restoreSession();
   }, [restoreSession]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const isLiveBloodMoon = Boolean(
+    system.is_blood_moon &&
+      (!system.blood_moon_expires_at ||
+        new Date(system.blood_moon_expires_at).getTime() > nowMs)
+  );
 
   const navTabs: { id: ViewState; label: string }[] = [
     { id: 'RANK', label: 'RANK' },
@@ -55,7 +67,7 @@ export default function HomePage() {
   return (
     <div
       className={`relative w-full max-w-[420px] mx-auto min-h-screen flex flex-col border-x shadow-2xl terminal-grid transition-all duration-500 ${
-        system.is_blood_moon
+        isLiveBloodMoon
           ? 'bg-[#100508] border-rose-500/40 shadow-[0_0_45px_rgba(244,63,94,0.28)]'
           : 'bg-zinc-950 border-white/5'
       }`}
@@ -90,26 +102,38 @@ export default function HomePage() {
                   // 01. REFUND / REVERT &amp; RESPEC OPS
                 </div>
 
-                <form onSubmit={(e) => e.preventDefault()} className="flex items-center gap-1.5">
+                <form onSubmit={(e) => e.preventDefault()} className="space-y-1.5">
                   <input
                     type="number"
                     enterKeyHint="done"
                     value={revertEventId}
                     onChange={(e) => setRevertEventId(e.target.value)}
-                    placeholder="Event ID to Refund/Revert..."
-                    className="flex-1 bg-zinc-900 border border-white/20 px-2.5 py-1.5 text-xs text-zinc-100"
+                    placeholder="Event ID to Refund / Revert / Void..."
+                    className="w-full bg-zinc-900 border border-white/20 px-2.5 py-1.5 text-xs text-zinc-100"
                   />
-                  <DebouncedButton
-                    type="submit"
-                    disabled={!revertEventId.trim()}
-                    onAsyncClick={async () => {
-                      await adminExecute('REVERT_EVENT', { event_id: revertEventId.trim() });
-                      setRevertEventId('');
-                    }}
-                    className="px-3 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500 text-rose-200 text-[10px] font-bold shrink-0"
-                  >
-                    [ ↺ REVERT_MATCH ]
-                  </DebouncedButton>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <DebouncedButton
+                      type="submit"
+                      disabled={!revertEventId.trim()}
+                      onAsyncClick={async () => {
+                        await adminExecute('REVERT_EVENT', { event_id: revertEventId.trim() });
+                        setRevertEventId('');
+                      }}
+                      className="px-2.5 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500 text-rose-200 text-[10px] font-bold"
+                    >
+                      ↺ REVERT MATCH
+                    </DebouncedButton>
+                    <DebouncedButton
+                      disabled={!revertEventId.trim()}
+                      onAsyncClick={async () => {
+                        await adminExecute('VOID_EVENT', { event_id: revertEventId.trim() });
+                        setRevertEventId('');
+                      }}
+                      className="px-2.5 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400 text-orange-200 text-[10px] font-bold"
+                    >
+                      🚫 VOID &amp; REFUND
+                    </DebouncedButton>
+                  </div>
                 </form>
 
                 <DebouncedButton
@@ -303,7 +327,7 @@ export default function HomePage() {
       {isAuthenticated && user && (
         <header
           className={`sticky top-0 z-30 backdrop-blur-md border-b px-4 py-2.5 flex items-center justify-between font-mono transition-colors duration-500 ${
-            system.is_blood_moon
+            isLiveBloodMoon
               ? 'bg-[#120609]/95 border-rose-500/30'
               : 'bg-zinc-950/95 border-white/10'
           }`}
@@ -316,7 +340,7 @@ export default function HomePage() {
             <span className="text-[10px] px-1.5 py-0.5 bg-white/5 border border-white/10 text-zinc-400">
               VIP {user.vip}
             </span>
-            {system.is_blood_moon && (
+            {isLiveBloodMoon && (
               <span className="text-[9px] px-1.5 py-0.5 bg-rose-500/20 border border-rose-500 text-rose-300 font-bold status-pulse">
                 BLOOD MOON
               </span>
@@ -404,7 +428,7 @@ export default function HomePage() {
       {isAuthenticated && (
         <nav
           className={`fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-40 border-t grid grid-cols-4 h-12 text-[11px] font-mono transition-colors duration-500 ${
-            system.is_blood_moon
+            isLiveBloodMoon
               ? 'bg-[#120609] border-rose-500/30'
               : 'bg-zinc-950 border-white/10'
           }`}

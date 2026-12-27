@@ -18,8 +18,10 @@ import httpx
 from fastapi.testclient import TestClient
 
 from backend.main import app
-from backend.routers import betting, internal, props
+from backend.routers import auth, betting, economy, internal, props
 from backend.utils import dependencies, ledger
+from fastapi import HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 
 
 class _FakeNotProxy:
@@ -41,6 +43,8 @@ class _FakeQuery:
         self._filters = []
         self._maybe_single = False
         self._limit = None
+        self._order_field = None
+        self._order_desc = False
 
     @property
     def not_(self) -> _FakeNotProxy:
@@ -60,8 +64,39 @@ class _FakeQuery:
         self._payload = copy.deepcopy(payload)
         return self
 
+    def delete(self):
+        self._op = "delete"
+        return self
+
     def eq(self, field: str, value):
         self._filters.append(lambda row: row.get(field) == value)
+        return self
+
+    def ilike(self, field: str, pattern: str):
+        import re as _re
+        regex_parts = []
+        i = 0
+        while i < len(pattern):
+            ch = pattern[i]
+            if ch == "\\" and i + 1 < len(pattern):
+                regex_parts.append(_re.escape(pattern[i + 1]))
+                i += 2
+            elif ch == "%":
+                regex_parts.append(".*")
+                i += 1
+            elif ch == "_":
+                regex_parts.append(".")
+                i += 1
+            else:
+                regex_parts.append(_re.escape(ch))
+                i += 1
+        rx = _re.compile("^" + "".join(regex_parts) + "$", _re.IGNORECASE)
+        self._filters.append(lambda row: row.get(field) is not None and bool(rx.match(str(row.get(field)))))
+        return self
+
+    def order(self, field: str, desc: bool = False):
+        self._order_field = field
+        self._order_desc = desc
         return self
 
     def neq(self, field: str, value):
@@ -121,6 +156,24 @@ class _FakeQuery:
                 updated.append(copy.deepcopy(r))
             return SimpleNamespace(data=updated)
 
+        if self._op == "delete":
+            deleted = []
+            kept = []
+            for r in rows:
+                if all(fn(r) for fn in self._filters):
+                    deleted.append(copy.deepcopy(r))
+                else:
+                    kept.append(r)
+            self._db.tables[self._table_name] = kept
+            return SimpleNamespace(data=deleted)
+
+        if self._order_field is not None:
+            matched = sorted(
+                matched,
+                key=lambda r: (r.get(self._order_field) is None, r.get(self._order_field) or 0),
+                reverse=self._order_desc,
+            )
+
         if self._limit is not None:
             matched = matched[: self._limit]
 
@@ -156,6 +209,9 @@ def _patch_supabase_everywhere(fake_sb: FakeSupabase):
         patch.object(ledger, "supabase", fake_sb),
         patch.object(internal, "supabase", fake_sb),
         patch.object(props, "supabase", fake_sb),
+        patch.object(economy, "supabase", fake_sb),
+        patch.object(betting, "supabase", fake_sb),
+        patch.object(auth, "supabase", fake_sb),
     ]
 
 
@@ -222,7 +278,7 @@ class TestOracleChaosAndFallback(unittest.IsolatedAsyncioTestCase):
 
         buf = io.StringIO()
         patches = _patch_supabase_everywhere(fake_sb)
-        with patches[0], patches[1], patches[2], patches[3], \
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], \
              patch.object(internal, "API_FOOTBALL_KEY", "bad-or-free-key"), \
              patch.object(internal, "ODDS_API_KEY", "valid-odds-key"), \
              patch("backend.routers.internal.httpx.AsyncClient", return_value=mock_client), \
@@ -285,7 +341,7 @@ class TestOracleChaosAndFallback(unittest.IsolatedAsyncioTestCase):
 
         buf = io.StringIO()
         patches = _patch_supabase_everywhere(fake_sb)
-        with patches[0], patches[1], patches[2], patches[3], \
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], \
              patch.object(internal, "API_FOOTBALL_KEY", "timeout-key"), \
              patch.object(internal, "ODDS_API_KEY", "valid-odds-key"), \
              patch("backend.routers.internal.httpx.AsyncClient", return_value=mock_client), \
@@ -355,7 +411,7 @@ class TestCronIdempotencyAndEdgeTiming(unittest.IsolatedAsyncioTestCase):
         })
 
         patches = _patch_supabase_everywhere(fake_sb)
-        with patches[0], patches[1], patches[2], patches[3]:
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
             first_count = await internal.settle_single_event_by_choice(201, "A")
             second_count = await internal.settle_single_event_by_choice(201, "A")
 
@@ -442,7 +498,7 @@ class TestCronIdempotencyAndEdgeTiming(unittest.IsolatedAsyncioTestCase):
         })
 
         patches = _patch_supabase_everywhere(fake_sb)
-        with patches[0], patches[1], patches[2], patches[3], \
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], \
              patch.object(internal, "process_matured_vaults", AsyncMock()), \
              patch.object(internal, "fetch_and_open_matches", AsyncMock(return_value=0)):
             res1 = await internal.run_settlement_engine()
@@ -460,6 +516,8 @@ class TestCronIdempotencyAndEdgeTiming(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(treasury_after_first, 10000)
         self.assertEqual(treasury_after_second, 10000)
         self.assertEqual(fake_sb.tables["System_State"][0]["fever_count"], 2)
+        # #4: daily_mystery_count must NOT be wiped unconditionally by run_settlement_engine
+        self.assertEqual(fake_sb.tables["Users"][1]["daily_mystery_count"], 2)
 
     def test_lineup_75m_window_and_odds_boundaries(self):
         kickoff = 1_700_000_000
@@ -625,6 +683,363 @@ class TestDiagnosticsAndAlerting(unittest.IsolatedAsyncioTestCase):
             sent = await internal.send_alert_webhook("Test Alert", "Something broke", [{"name": "E", "value": "1"}])
         self.assertTrue(sent)
         mock_client.post.assert_awaited_once()
+
+
+class TestLaunchBoundaryFixes(unittest.IsolatedAsyncioTestCase):
+    """Comprehensive tests for all pre-launch boundary, security, and concurrency fixes."""
+
+    async def test_hmac_agent_token_and_treasury_blocked(self):
+        valid_token = dependencies.issue_agent_token("user_abc")
+        ctx = await dependencies.get_current_user(
+            HTTPAuthorizationCredentials(scheme="Bearer", credentials=valid_token)
+        )
+        self.assertEqual(ctx.id, "user_abc")
+
+        # Unsigned legacy token rejected
+        with self.assertRaises(HTTPException) as cm1:
+            await dependencies.get_current_user(
+                HTTPAuthorizationCredentials(scheme="Bearer", credentials="AGENT_TOKEN::MASTERMIND_UAT_001")
+            )
+        self.assertEqual(cm1.exception.status_code, 401)
+
+        # Tampered signature rejected
+        with self.assertRaises(HTTPException) as cm2:
+            await dependencies.get_current_user(
+                HTTPAuthorizationCredentials(scheme="Bearer", credentials=valid_token[:-2] + "ff")
+            )
+        self.assertEqual(cm2.exception.status_code, 401)
+
+        # Signed TREASURY token explicitly rejected
+        treasury_tok = dependencies.issue_agent_token("TREASURY")
+        with self.assertRaises(HTTPException) as cm3:
+            await dependencies.get_current_user(
+                HTTPAuthorizationCredentials(scheme="Bearer", credentials=treasury_tok)
+            )
+        self.assertEqual(cm3.exception.status_code, 401)
+
+    async def test_p01_and_p09_require_activation_before_kickoff(self):
+        now_utc = datetime.now(timezone.utc)
+        kickoff_dt = now_utc - timedelta(hours=2)
+        kickoff_ts = int(kickoff_dt.timestamp())
+
+        fake_sb = FakeSupabase({
+            "Events": [{"event_id": 501, "title": "[EPL] A vs B", "commence_time": kickoff_ts, "status": 0}],
+            "Bets": [
+                {"bet_id": 1, "event_id": 501, "app_uuid": "winner", "choice": "A", "amount": 1000, "locked_odds": 2.0, "status": 0},
+            ],
+            "Users": [
+                {
+                    "app_uuid": "winner",
+                    "user_id": "winner",
+                    "bank": 0,
+                    "daily_lvl": 10,  # tax rate > 0
+                    "active_buffs": {
+                        # Activated 1 hour AFTER kickoff -> must NOT shield this match
+                        "tax_free_started_at": (kickoff_dt + timedelta(hours=1)).isoformat(),
+                        "tax_free_until": (now_utc + timedelta(hours=22)).isoformat(),
+                    },
+                },
+                {"app_uuid": "leecher", "user_id": "leecher", "bank": 0, "daily_lvl": 1, "active_buffs": {}},
+                {"app_uuid": ledger.TREASURY_UUID, "user_id": ledger.TREASURY_UUID, "bank": 0, "daily_lvl": 99},
+            ],
+            "Active_Effects": [
+                {
+                    "effect_id": 1,
+                    "effect_type": "P01_LEECH",
+                    "owner_uuid": "leecher",
+                    "target_uuid": "winner",
+                    "rate": 0.40,
+                    "status": 0,
+                    # Activated 1 hour AFTER kickoff (expires_at = activated + 24h) -> must NOT apply
+                    "expires_at": (kickoff_dt + timedelta(hours=25)).isoformat(),
+                }
+            ],
+            "System_State": [{"id": 1, "fever_count": 1, "blood_moon_expires_at": None}],
+            "Transactions": [],
+        })
+
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            await internal.settle_single_event_by_choice(501, "A")
+
+        # Post-kickoff leech skipped, post-kickoff tax shield skipped
+        self.assertEqual(fake_sb.tables["Users"][1]["bank"], 0)
+        self.assertGreater(fake_sb.tables["Users"][2]["bank"], 0)
+        self.assertLess(fake_sb.tables["Users"][0]["bank"], 2000)
+
+        # Now verify pre-kickoff P01 & P09 DO apply
+        fake_sb2 = copy.deepcopy(fake_sb)
+        fake_sb2.tables["Events"][0]["status"] = 0
+        fake_sb2.tables["Bets"][0]["status"] = 0
+        fake_sb2.tables["Users"][0]["bank"] = 0
+        fake_sb2.tables["Users"][1]["bank"] = 0
+        fake_sb2.tables["Users"][2]["bank"] = 0
+        fake_sb2.tables["Transactions"] = []
+        fake_sb2.tables["Users"][0]["active_buffs"]["tax_free_started_at"] = (kickoff_dt - timedelta(hours=1)).isoformat()
+        fake_sb2.tables["Active_Effects"][0]["expires_at"] = (kickoff_dt + timedelta(hours=23)).isoformat()
+
+        patches2 = _patch_supabase_everywhere(fake_sb2)
+        with patches2[0], patches2[1], patches2[2], patches2[3], patches2[4], patches2[5], patches2[6]:
+            await internal.settle_single_event_by_choice(501, "A")
+
+        self.assertEqual(fake_sb2.tables["Users"][1]["bank"], 800)   # 40% of 2000
+        self.assertEqual(fake_sb2.tables["Users"][2]["bank"], 0)     # shielded!
+        self.assertEqual(fake_sb2.tables["Users"][0]["bank"], 1200)  # 2000 - 800
+
+    async def test_p07_before_and_after_daily_claim_prevents_reset_and_double_claim(self):
+        today_hkt = datetime.now(props.HKT).strftime("%Y-%m-%d")
+        old_date = (datetime.now(props.HKT).date() - timedelta(days=5)).strftime("%Y-%m-%d")
+
+        # Case A: P07 used BEFORE daily claim -> keeps streak 7 on claim, then blocks 2nd claim
+        fake_sb = FakeSupabase({
+            "Users": [
+                {
+                    "app_uuid": "u1",
+                    "user_id": "u1",
+                    "bank": 0,
+                    "daily_lvl": 1,
+                    "current_streak": 1,
+                    "last_claim": old_date,
+                    "rng_talents": dict(economy.DEFAULT_TALENTS),
+                    "prop_probabilities": dict(props.DEFAULT_PROP_PROBS),
+                    "inventory": [{"item_uid": "p07a", "prop_code": "P07", "tier": "weaker", "charges": 1}],
+                    "active_buffs": dict(props.DEFAULT_ACTIVE_BUFFS),
+                }
+            ],
+            "Bets": [],
+            "Active_Effects": [],
+            "Transactions": [],
+        })
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            ctx = dependencies.UserContext("u1")
+            await props.use_prop_item(props.UsePropRequest(item_uid="p07a"), user=ctx)
+            self.assertEqual(fake_sb.tables["Users"][0]["current_streak"], 7)
+            self.assertEqual(fake_sb.tables["Users"][0]["active_buffs"]["p07_ignited_on"], today_hkt)
+
+            from fastapi import BackgroundTasks
+            claim_res = await economy.daily_claim(BackgroundTasks(), user=ctx)
+            self.assertEqual(claim_res["streak"], 7)
+            self.assertEqual(fake_sb.tables["Users"][0]["last_claim"], today_hkt)
+
+            # Second claim on same day MUST fail with 400
+            with self.assertRaises(HTTPException) as cm:
+                await economy.daily_claim(BackgroundTasks(), user=ctx)
+            self.assertEqual(cm.exception.status_code, 400)
+
+        # Case B: daily claim FIRST, then P07 -> streak becomes 7, still cannot claim again today
+        fake_sb2 = FakeSupabase({
+            "Users": [
+                {
+                    "app_uuid": "u2",
+                    "user_id": "u2",
+                    "bank": 0,
+                    "daily_lvl": 1,
+                    "current_streak": 1,
+                    "last_claim": today_hkt,
+                    "rng_talents": dict(economy.DEFAULT_TALENTS),
+                    "prop_probabilities": dict(props.DEFAULT_PROP_PROBS),
+                    "inventory": [{"item_uid": "p07b", "prop_code": "P07", "tier": "weaker", "charges": 1}],
+                    "active_buffs": dict(props.DEFAULT_ACTIVE_BUFFS),
+                }
+            ],
+            "Bets": [],
+            "Active_Effects": [],
+            "Transactions": [],
+        })
+        patches2 = _patch_supabase_everywhere(fake_sb2)
+        with patches2[0], patches2[1], patches2[2], patches2[3], patches2[4], patches2[5], patches2[6]:
+            ctx2 = dependencies.UserContext("u2")
+            await props.use_prop_item(props.UsePropRequest(item_uid="p07b"), user=ctx2)
+            self.assertEqual(fake_sb2.tables["Users"][0]["current_streak"], 7)
+            with self.assertRaises(HTTPException) as cm2:
+                from fastapi import BackgroundTasks
+                await economy.daily_claim(BackgroundTasks(), user=ctx2)
+            self.assertEqual(cm2.exception.status_code, 400)
+
+    async def test_void_event_refunds_stakes_and_my_bets_keeps_pending_plus_3d(self):
+        now_ts = int(time.time())
+        fake_sb = FakeSupabase({
+            "Events": [
+                {"event_id": 1, "title": "[EPL] Void Match", "commence_time": now_ts - 8000, "status": 0},
+                {"event_id": 2, "title": "[EPL] Old Settled", "commence_time": now_ts - (5 * 86400), "status": 2},
+                {"event_id": 3, "title": "[EPL] Recent Settled", "commence_time": now_ts - 86400, "status": 2},
+            ],
+            "Bets": [
+                {"bet_id": 1, "event_id": 1, "app_uuid": "p1", "choice": "A", "amount": 500, "locked_odds": 2.0, "status": 0},
+                {"bet_id": 2, "event_id": 2, "app_uuid": "p1", "choice": "A", "amount": 100, "locked_odds": 2.0, "status": -1},
+                {"bet_id": 3, "event_id": 3, "app_uuid": "p1", "choice": "A", "amount": 200, "locked_odds": 2.0, "status": 1},
+            ],
+            "Users": [
+                {"app_uuid": "p1", "user_id": "p1", "bank": 1000, "daily_lvl": 1, "active_buffs": {}},
+            ],
+            "Transactions": [],
+        })
+        # Add 11 pending bets to confirm limit > 10 works
+        for bid in range(4, 15):
+            fake_sb.tables["Events"].append({"event_id": bid, "title": f"[EPL] Open {bid}", "commence_time": now_ts + 7200, "status": 0})
+            fake_sb.tables["Bets"].append({"bet_id": bid, "event_id": bid, "app_uuid": "p1", "choice": "A", "amount": 50, "locked_odds": 1.8, "status": 0})
+
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            void_res = await internal._execute_void_by_event_id(1)
+            self.assertEqual(void_res["refunded_bets"], 1)
+            self.assertEqual(fake_sb.tables["Users"][0]["bank"], 1500)
+            self.assertEqual(fake_sb.tables["Events"][0]["status"], -1)
+            self.assertEqual(fake_sb.tables["Bets"][0]["status"], -2)
+
+            my_bets = await betting.get_my_bets(user=dependencies.UserContext("p1"))
+
+        ids = [int(b["id"]) for b in my_bets]
+        # Newest first
+        self.assertEqual(ids, sorted(ids, reverse=True))
+        # Old 5-day-ago bet #2 excluded; voided #1, recent #3, and all 11 pending (#4..#14) included
+        self.assertNotIn(2, ids)
+        self.assertIn(1, ids)
+        self.assertIn(3, ids)
+        for bid in range(4, 15):
+            self.assertIn(bid, ids)
+        void_entry = next(b for b in my_bets if int(b["id"]) == 1)
+        self.assertEqual(void_entry["status"], "void")
+        self.assertEqual(void_entry["net"], 0)
+
+    async def test_p10_survives_rename_and_p06_preserves_surplus_and_case_insensitive_names(self):
+        fake_sb = FakeSupabase({
+            "Users": [
+                {
+                    "app_uuid": "spy_owner",
+                    "user_id": "spy_owner",
+                    "username": "SpyGuy",
+                    "bank": 0,
+                    "daily_lvl": 1,
+                    "talent_points": 0,
+                    "prop_points": 0,
+                    "current_streak": 0,
+                    "inventory": [
+                        {"item_uid": "p10_1", "prop_code": "P10", "tier": "weaker", "charges": 1, "spied_targets": [], "spied_target_uuids": [], "expires_at_0700": None},
+                        # 7 Greater P06 coupons = 112% discount; 1 extra must survive!
+                        *[{"item_uid": f"c{i}", "prop_code": "P06", "tier": "greater", "charges": 1} for i in range(8)],
+                    ],
+                    "active_buffs": dict(props.DEFAULT_ACTIVE_BUFFS),
+                    "prop_probabilities": dict(props.DEFAULT_PROP_PROBS),
+                },
+                {
+                    "app_uuid": "target_1",
+                    "user_id": "target_1",
+                    "username": "Arsenal",
+                    "bank": 5000,
+                    "daily_lvl": 2,
+                    "inventory": [],
+                    "active_buffs": dict(props.DEFAULT_ACTIVE_BUFFS),
+                },
+            ],
+            "Bets": [{"bet_id": 99, "event_id": 77, "app_uuid": "target_1", "choice": "A", "amount": 500, "locked_odds": 2.0, "status": 0}],
+            "Events": [{"event_id": 77, "title": "[EPL] Arsenal vs Spurs", "status": 0}],
+            "Active_Effects": [],
+            "Transactions": [],
+        })
+
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            # Case-insensitive duplicate username blocked
+            self.assertTrue(auth.is_username_taken("arsenal"))
+            with self.assertRaises(HTTPException):
+                await props.update_username(props.UpdateUsernameRequest(new_username="ARSENAL"), user=dependencies.UserContext("spy_owner"))
+
+            # Lock P10 on "Arsenal", then target renames to "Gunners"
+            r1 = await props.use_prop_item(props.UsePropRequest(item_uid="p10_1", target_username="Arsenal"), user=dependencies.UserContext("spy_owner"))
+            self.assertEqual(r1["result"]["target_username"], "Arsenal")
+            await props.update_username(props.UpdateUsernameRequest(new_username="Gunners"), user=dependencies.UserContext("target_1"))
+
+            # Re-watch P10 using OLD name still resolves to "Gunners" without 404
+            r2 = await props.use_prop_item(props.UsePropRequest(item_uid="p10_1", target_username="Arsenal"), user=dependencies.UserContext("spy_owner"))
+            self.assertEqual(r2["result"]["target_username"], "Gunners")
+            self.assertEqual(len(r2["result"]["target_active_bets"]), 1)
+
+            # P06 upgrade consumes 7 coupons (112% -> capped 100%, $0 cost) and keeps the 8th coupon!
+            up_res = await economy.upgrade_vip(user=dependencies.UserContext("spy_owner"))
+            self.assertEqual(up_res["final_cost_paid"], 0)
+            self.assertEqual(up_res["discount_applied_pct"], 100)
+            remaining_p06 = [i for i in fake_sb.tables["Users"][0]["inventory"] if i["prop_code"] == "P06"]
+            self.assertEqual(len(remaining_p06), 1)
+
+    async def test_bookmaker_fallback_loop_and_blood_moon_before_weekly_dividend(self):
+        future_ts = int(time.time()) + 7200
+        fake_sb = FakeSupabase({
+            "Events": [],
+            "Users": [
+                {"app_uuid": ledger.TREASURY_UUID, "user_id": ledger.TREASURY_UUID, "bank": 10000, "daily_lvl": 99},
+                {
+                    "app_uuid": "p1",
+                    "user_id": "p1",
+                    "bank": 0,
+                    "daily_lvl": 1,
+                    "talent_points": 0,
+                    "prop_points": 0,
+                    "inventory": [],
+                    "active_buffs": {},
+                    "prop_probabilities": dict(props.DEFAULT_PROP_PROBS),
+                },
+            ],
+            "System_State": [{"id": 1, "fever_count": 1, "blood_moon_expires_at": None, "force_blood_moon_next_day": False}],
+            "Active_Effects": [],
+            "Transactions": [],
+        })
+
+        async def mock_get(url, params=None):
+            if "soccer_epl/odds" in url:
+                return _FakeHttpResponse(200, [
+                    {
+                        "id": "bm_fallback_1",
+                        "commence_time": future_ts,
+                        "home_team": "Arsenal",
+                        "away_team": "Chelsea",
+                        "bookmakers": [
+                            # Incomplete bookmaker (missing Draw)
+                            {"markets": [{"key": "h2h", "outcomes": [{"name": "Arsenal", "price": 1.8}, {"name": "Chelsea", "price": 4.2}]}]},
+                            # Complete bookmaker
+                            {"markets": [{"key": "h2h", "outcomes": [{"name": "Arsenal", "price": 1.85}, {"name": "Draw", "price": 3.6}, {"name": "Chelsea", "price": 4.1}]}]},
+                        ],
+                    }
+                ])
+            return _FakeHttpResponse(200, [])
+
+        mock_client = AsyncMock()
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.get.side_effect = mock_get
+
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], \
+             patch.object(internal, "ODDS_API_KEY", "test-key"), \
+             patch("backend.routers.internal.httpx.AsyncClient", return_value=mock_client):
+            opened = await internal.fetch_and_open_matches()
+        self.assertEqual(opened, 1)
+        self.assertEqual(fake_sb.tables["Events"][0]["odds_b"], 3.6)
+
+        # Ensure Treasury exactly hits Blood Moon threshold (10,000) and weekly payout runs AFTER ignition
+        for i in range(2, 7):
+            fake_sb.tables["Events"].append({"event_id": i, "title": f"[EPL] T{i} vs T{i+1}", "status": 0, "commence_time": future_ts})
+
+        tuesday_utc = datetime(2026, 12, 15, 0, 0, 0, tzinfo=timezone.utc)
+        anchor_mon = datetime(2026, 12, 13, 23, 0, 0, tzinfo=timezone.utc)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], \
+             patch.object(internal, "process_matured_vaults", AsyncMock()), \
+             patch.object(internal, "fetch_and_open_matches", AsyncMock(return_value=0)), \
+             patch.object(internal, "get_weekly_reset_anchor_utc", return_value=anchor_mon), \
+             patch.object(internal, "compute_cycle_settled_betting_net", return_value={"p1": 5000}), \
+             patch("backend.routers.internal.datetime") as mock_dt, \
+             patch("backend.utils.ledger.datetime") as mock_ledger_dt:
+            mock_dt.now.return_value = tuesday_utc
+            mock_dt.fromisoformat.side_effect = datetime.fromisoformat
+            mock_ledger_dt.now.return_value = tuesday_utc
+            mock_ledger_dt.fromisoformat.side_effect = datetime.fromisoformat
+            summary = await internal.run_settlement_engine()
+
+        # Blood Moon ignited on Tuesday catch-up AND weekly reward paid out!
+        self.assertTrue(summary["blood_moon_active"])
+        tx_types = [t["tx_type"] for t in fake_sb.tables["Transactions"]]
+        self.assertIn("blood_moon_burn", tx_types)
+        self.assertIn("weekly_podium_reward", tx_types)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import asyncio
 import math
 import time
 from datetime import datetime, timezone, timedelta
@@ -5,6 +6,16 @@ from backend.utils.dependencies import supabase
 
 # 國庫的絕對座標
 TREASURY_UUID = "TREASURY"
+
+_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def get_entity_lock(key: str) -> asyncio.Lock:
+    lock = _LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _LOCKS[key] = lock
+    return lock
 
 def calculate_tax_rate(vip_level: int) -> float:
     """
@@ -24,44 +35,67 @@ def calculate_tax_rate(vip_level: int) -> float:
     return round(final_rate / 100.0, 4)  # 回傳小數，例如 0.05 代表 5%
 
 def record_transaction(
-    app_uuid: str, 
-    tx_type: str, 
-    amount: int, 
-    target_uuid: str = None, 
-    event_id: str = None
+    app_uuid: str,
+    tx_type: str,
+    amount: int,
+    target_uuid: str = None,
+    event_id: str = None,
+    allow_negative: bool = False,
 ) -> dict:
     """
     不可篡改帳本寫入引擎 (Immutable Ledger Engine)
-    自動獲取快照 (Snapshot)、更新 Users.bank 並完成 Transactions 記帳。
+    含樂觀鎖 (CAS) 重試最多 5 次，防止並發覆寫 (Lost Update) 與非預期負餘額。
     回傳 {"success": bool, "new_bank": int} 供 API 直接讀取最新餘額。
     """
+    delta = int(amount)
+    can_go_negative = (
+        allow_negative
+        or str(tx_type).startswith("revert_")
+        or str(tx_type) == "admin_sandbox_grant"
+    )
     try:
-        # 1. 獲取交易前餘額快照 (Balance Before) - 嚴格使用 maybe_single()
-        user_res = supabase.table("Users").select("bank").eq("app_uuid", app_uuid).maybe_single().execute()
-        user_data = getattr(user_res, "data", None) if user_res else None
-        
-        if not user_data:
-            print(f"[Ledger Error] User {app_uuid} not found.")
-            return {"success": False, "new_bank": 0}
-            
-        balance_before = int(user_data.get("bank") or 0)
-        balance_after = balance_before + int(amount)
+        for _attempt in range(5):
+            # 1. 獲取交易前餘額快照 (Balance Before)
+            user_res = supabase.table("Users").select("bank").eq("app_uuid", app_uuid).maybe_single().execute()
+            user_data = getattr(user_res, "data", None) if user_res else None
 
-        # 2. 更新 User 表真實餘額
-        supabase.table("Users").update({"bank": balance_after}).eq("app_uuid", app_uuid).execute()
+            if not user_data:
+                print(f"[Ledger Error] User {app_uuid} not found.")
+                return {"success": False, "new_bank": 0}
 
-        # 3. 寫入 Transactions 帳本 (強制轉型 event_id 為字串防呆)
-        tx_data = {
-            "app_uuid": str(app_uuid),
-            "target_uuid": str(target_uuid) if target_uuid is not None else None,
-            "event_id": str(event_id) if event_id is not None else None,
-            "tx_type": str(tx_type),
-            "amount": int(amount),
-            "balance_before": balance_before,
-            "balance_after": balance_after
-        }
-        supabase.table("Transactions").insert(tx_data).execute()
-        return {"success": True, "new_bank": balance_after}
+            balance_before = int(user_data.get("bank") or 0)
+            balance_after = balance_before + delta
+
+            if delta < 0 and balance_after < 0 and not can_go_negative:
+                return {"success": False, "new_bank": balance_before}
+
+            # 2. 樂觀鎖更新 User 表真實餘額 (CAS)
+            if balance_after != balance_before:
+                upd = (
+                    supabase.table("Users")
+                    .update({"bank": balance_after})
+                    .eq("app_uuid", app_uuid)
+                    .eq("bank", balance_before)
+                    .execute()
+                )
+                if not getattr(upd, "data", None):
+                    continue
+
+            # 3. 寫入 Transactions 帳本 (強制轉型 event_id 為字串防呆)
+            tx_data = {
+                "app_uuid": str(app_uuid),
+                "target_uuid": str(target_uuid) if target_uuid is not None else None,
+                "event_id": str(event_id) if event_id is not None else None,
+                "tx_type": str(tx_type),
+                "amount": delta,
+                "balance_before": balance_before,
+                "balance_after": balance_after,
+            }
+            supabase.table("Transactions").insert(tx_data).execute()
+            return {"success": True, "new_bank": balance_after}
+
+        print(f"[Ledger Contention Error] User {app_uuid} CAS retry exhausted.")
+        return {"success": False, "new_bank": 0}
 
     except Exception as e:
         print(f"[Ledger Fatal Error] {str(e)}")

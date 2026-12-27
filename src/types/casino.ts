@@ -122,5 +122,5 @@ export interface ActiveBet {
   income: number;
   net: number;
   is_mystery_box: boolean;
-  status: 'pending' | 'won' | 'lost';
+  status: 'pending' | 'won' | 'lost' | 'void';
 }

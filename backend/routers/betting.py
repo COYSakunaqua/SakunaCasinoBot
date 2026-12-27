@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from backend.utils.dependencies import get_current_user, supabase
-from backend.utils.ledger import record_transaction, is_blood_moon_active
+from backend.utils.ledger import get_entity_lock, record_transaction, is_blood_moon_active
 from backend.routers.props import DEFAULT_ACTIVE_BUFFS, get_daily_0700_anchor_hkt_str, process_matured_vaults
 
 # V6 規範：路由內部不帶 /api 前綴
@@ -189,8 +189,7 @@ async def get_active_matches(
 @router.get("/my_bets")
 async def get_my_bets(user = Depends(get_current_user)):
     """
-    獲取玩家最近 10 筆注單 (包含待結算 status=0、已贏 status=1、已輸 status=-1)，
-    並回傳每筆注單的賽事名稱、投入本金 (paid)、收回派彩 (income) 與淨損益 (net)！
+    獲取玩家全部未結算注單 (status=0) 以及最近 3 天內已完賽/取消的注單，最新注單永遠排在最上方。
     """
     app_uuid = user.id
     res = (
@@ -198,18 +197,23 @@ async def get_my_bets(user = Depends(get_current_user)):
         .select("*")
         .eq("app_uuid", app_uuid)
         .order("bet_id", desc=True)
-        .limit(10)
+        .limit(200)
         .execute()
     )
     raw_bets = getattr(res, "data", []) if res else []
     if not raw_bets:
         return []
 
-    # 查詢對應的賽事標題與賽果
+    # 查詢對應的賽事標題、時間與賽果
     event_ids = list({int(b["event_id"]) for b in raw_bets if b.get("event_id") is not None})
     ev_map = {}
     if event_ids:
-        ev_resp = supabase.table("Events").select("event_id, title, status, winning_choice").in_("event_id", event_ids).execute()
+        ev_resp = (
+            supabase.table("Events")
+            .select("event_id, title, status, winning_choice, commence_time, created_at")
+            .in_("event_id", event_ids)
+            .execute()
+        )
         for e in (getattr(ev_resp, "data", []) if ev_resp else []):
             ev_map[int(e["event_id"])] = e
 
@@ -238,29 +242,42 @@ async def get_my_bets(user = Depends(get_current_user)):
         status_b = int(b.get("status") or 0)
         if status_b == 1:
             won_gross_by_event[eid_str] = won_gross_by_event.get(eid_str, 0) + int(paid_b * odds_b)
-        elif status_b != 0:
+        elif status_b == -1:
             lost_paid_by_event[eid_str] = lost_paid_by_event.get(eid_str, 0) + paid_b
+
+    now_ts = int(time.time())
+    three_days_sec = 3 * 86400
 
     bets = []
     for b in raw_bets:
         eid = int(b["event_id"])
         eid_str = str(eid)
         ev_info = ev_map.get(eid, {})
+        b_status_code = int(b.get("status") or 0)
+
+        if b_status_code != 0:
+            base_ts = ev_info.get("commence_time") if ev_info.get("commence_time") is not None else ev_info.get("created_at")
+            finish_ts = (int(base_ts) + 6300) if base_ts is not None else now_ts
+            if (now_ts - finish_ts) > three_days_sec:
+                continue
+
         raw_title = ev_info.get("title") or f"Match #{eid}"
         league_code, clean_title = extract_league_and_title(raw_title)
 
         paid = int(b["amount"])
         locked_odds = float(b.get("locked_odds", 1.0))
         expected_gross = int(paid * locked_odds)
-        b_status_code = int(b.get("status") or 0)
 
         if b_status_code == 0:
             status_label = "pending"
             income_val = expected_gross
             net_val = expected_gross - paid
+        elif b_status_code == -2:
+            status_label = "void"
+            income_val = paid
+            net_val = 0
         elif b_status_code == 1:
             status_label = "won"
-            # 若 Transactions 有實際入帳紀錄則按各筆預期派彩佔比分配實拿金額，否則回退顯示 expected_gross
             actual_in = tx_by_event.get(eid_str)
             if actual_in is not None and actual_in >= 0:
                 total_gross = won_gross_by_event.get(eid_str, 0)
@@ -315,113 +332,114 @@ async def place_bet(req: PlaceBetRequest, user = Depends(get_current_user)):
     except ValueError:
         raise HTTPException(status_code=400, detail="無效的 event_id 格式。")
 
-    event_resp = (
-        supabase.table("Events")
-        .select("*")
-        .eq("event_id", target_event_id)
-        .eq("status", 0)
-        .maybe_single()
-        .execute()
-    )
-    event_data = getattr(event_resp, "data", None) if event_resp else None
-    if not event_data:
-        raise HTTPException(status_code=404, detail="賽事已關閉、不存在或已結算，無法下注。")
+    async with get_entity_lock(app_uuid):
+        event_resp = (
+            supabase.table("Events")
+            .select("*")
+            .eq("event_id", target_event_id)
+            .eq("status", 0)
+            .maybe_single()
+            .execute()
+        )
+        event_data = getattr(event_resp, "data", None) if event_resp else None
+        if not event_data:
+            raise HTTPException(status_code=404, detail="賽事已關閉、不存在或已結算，無法下注。")
 
-    now_ts = int(time.time())
-    commence_ts = event_data.get("commence_time")
-    if commence_ts is not None and int(commence_ts) <= now_ts:
-        raise HTTPException(status_code=403, detail="賽事已開賽鎖盤，無法下注。")
-    in_lineup_window = is_in_lineup_window(commence_ts, now_ts)
+        now_ts = int(time.time())
+        commence_ts = event_data.get("commence_time")
+        if commence_ts is not None and int(commence_ts) <= now_ts:
+            raise HTTPException(status_code=403, detail="賽事已開賽鎖盤，無法下注。")
+        in_lineup_window = is_in_lineup_window(commence_ts, now_ts)
 
-    # 防套利檢查 (Anti-Arbitrage) 與禁止對盲盒場次手動加注
-    existing_bets_resp = (
-        supabase.table("Bets")
-        .select("choice, is_mystery_box")
-        .eq("app_uuid", app_uuid)
-        .eq("event_id", target_event_id)
-        .execute()
-    )
-    existing_bets = getattr(existing_bets_resp, "data", []) if existing_bets_resp else []
-    if existing_bets:
-        if any(bool(b.get("is_mystery_box")) for b in existing_bets):
-            raise HTTPException(
-                status_code=403,
-                detail="該場賽事已由盲盒鎖定注單，無法再手動加注。",
-            )
-        first_choice = existing_bets[0]["choice"]
-        if req.choice != first_choice:
-            raise HTTPException(
-                status_code=403,
-                detail=f"同場賽事僅能押注單一方向！你已押注選項 {first_choice}。",
-            )
+        # 防套利檢查 (Anti-Arbitrage) 與禁止對盲盒場次手動加注
+        existing_bets_resp = (
+            supabase.table("Bets")
+            .select("choice, is_mystery_box")
+            .eq("app_uuid", app_uuid)
+            .eq("event_id", target_event_id)
+            .execute()
+        )
+        existing_bets = getattr(existing_bets_resp, "data", []) if existing_bets_resp else []
+        if existing_bets:
+            if any(bool(b.get("is_mystery_box")) for b in existing_bets):
+                raise HTTPException(
+                    status_code=403,
+                    detail="該場賽事已由盲盒鎖定注單，無法再手動加注。",
+                )
+            first_choice = existing_bets[0]["choice"]
+            if req.choice != first_choice:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"同場賽事僅能押注單一方向！你已押注選項 {first_choice}。",
+                )
 
-    user_resp = supabase.table("Users").select("bank, active_buffs").eq("app_uuid", app_uuid).maybe_single().execute()
-    user_data = getattr(user_resp, "data", None) if user_resp else None
-    if not user_data:
-        raise HTTPException(status_code=404, detail="User not found")
+        user_resp = supabase.table("Users").select("bank, active_buffs").eq("app_uuid", app_uuid).maybe_single().execute()
+        user_data = getattr(user_resp, "data", None) if user_resp else None
+        if not user_data:
+            raise HTTPException(status_code=404, detail="User not found")
 
-    current_bank = int(user_data.get("bank") or 0)
-    if current_bank < req.amount:
-        raise HTTPException(status_code=400, detail="銀行存款不足。")
-    if req.is_all_in and req.amount != current_bank:
-        raise HTTPException(status_code=400, detail="All-in 標記必須一次押注全額存款。")
+        current_bank = int(user_data.get("bank") or 0)
+        if current_bank < req.amount:
+            raise HTTPException(status_code=400, detail="銀行存款不足。")
+        if req.is_all_in and req.amount != current_bank:
+            raise HTTPException(status_code=400, detail="All-in 標記必須一次押注全額存款。")
 
-    active_buffs = user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS
-    boosted_matches = {int(x) for x in (active_buffs.get("boosted_matches") or [])}
-    is_p08_boosted = target_event_id in boosted_matches
+        active_buffs = user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS
+        boosted_matches = {int(x) for x in (active_buffs.get("boosted_matches") or [])}
+        is_p08_boosted = target_event_id in boosted_matches
 
-    raw_odds = (
-        event_data["odds_a"]
-        if req.choice == "A"
-        else event_data["odds_b"]
-        if req.choice == "B"
-        else event_data["odds_c"]
-    )
-    is_fever_time = is_blood_moon_active()
-    locked_odds = get_locked_odds(
-        raw_odds,
-        is_fever_time,
-        req.is_all_in,
-        is_p08_boosted=is_p08_boosted,
-        is_lineup_window=in_lineup_window,
-    )
+        raw_odds = (
+            event_data["odds_a"]
+            if req.choice == "A"
+            else event_data["odds_b"]
+            if req.choice == "B"
+            else event_data["odds_c"]
+        )
+        is_fever_time = is_blood_moon_active()
+        locked_odds = get_locked_odds(
+            raw_odds,
+            is_fever_time,
+            req.is_all_in,
+            is_p08_boosted=is_p08_boosted,
+            is_lineup_window=in_lineup_window,
+        )
 
-    ledger_res = record_transaction(
-        app_uuid=app_uuid,
-        tx_type="bet_place",
-        amount=-req.amount,
-        target_uuid="SYSTEM_ESCROW",
-        event_id=str(target_event_id),
-    )
-    if not ledger_res["success"]:
-        raise HTTPException(status_code=500, detail="下注扣款記帳失敗。")
+        ledger_res = record_transaction(
+            app_uuid=app_uuid,
+            tx_type="bet_place",
+            amount=-req.amount,
+            target_uuid="SYSTEM_ESCROW",
+            event_id=str(target_event_id),
+        )
+        if not ledger_res["success"]:
+            raise HTTPException(status_code=500, detail="下注扣款記帳失敗。")
 
-    supabase.table("Bets").insert({
-        "app_uuid": app_uuid,
-        "event_id": target_event_id,
-        "choice": req.choice,
-        "amount": req.amount,
-        "locked_odds": locked_odds,
-        "status": 0,
-        "is_mystery_box": False,
-    }).execute()
+        supabase.table("Bets").insert({
+            "app_uuid": app_uuid,
+            "event_id": target_event_id,
+            "choice": req.choice,
+            "amount": req.amount,
+            "locked_odds": locked_odds,
+            "status": 0,
+            "is_mystery_box": False,
+        }).execute()
 
-    expected_income = int(req.amount * locked_odds)
-    expected_net = expected_income - req.amount
+        expected_income = int(req.amount * locked_odds)
+        expected_net = expected_income - req.amount
 
-    return {
-        "message": "下注成功",
-        "event_id": str(target_event_id),
-        "choice": req.choice,
-        "amount": req.amount,
-        "locked_odds": locked_odds,
-        "expected_income": expected_income,
-        "expected_net": expected_net,
-        "p08_boost_applied": bool(is_p08_boosted and not is_fever_time),
-        "lineup_adjustment_applied": in_lineup_window,
-        "blood_moon_all_in_boost": bool(is_fever_time and req.is_all_in),
-        "new_bank": ledger_res["new_bank"],
-    }
+        return {
+            "message": "下注成功",
+            "event_id": str(target_event_id),
+            "choice": req.choice,
+            "amount": req.amount,
+            "locked_odds": locked_odds,
+            "expected_income": expected_income,
+            "expected_net": expected_net,
+            "p08_boost_applied": bool(is_p08_boosted and not is_fever_time),
+            "lineup_adjustment_applied": in_lineup_window,
+            "blood_moon_all_in_boost": bool(is_fever_time and req.is_all_in),
+            "new_bank": ledger_res["new_bank"],
+        }
 
 @router.post("/mystery_box")
 async def mystery_box(user = Depends(get_current_user)):
@@ -434,128 +452,129 @@ async def mystery_box(user = Depends(get_current_user)):
     await process_matured_vaults()
     app_uuid = user.id
 
-    user_resp = (
-        supabase.table("Users")
-        .select("bank, daily_lvl, current_streak, daily_mystery_count, active_buffs")
-        .eq("app_uuid", app_uuid)
-        .maybe_single()
-        .execute()
-    )
-    user_data = getattr(user_resp, "data", None) if user_resp else None
-    if not user_data:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    current_vip = int(user_data.get("daily_lvl") or 1)
-    current_bank = int(user_data.get("bank") or 0)
-    current_streak = int(user_data.get("current_streak") or 0)
-    active_buffs = {**DEFAULT_ACTIVE_BUFFS, **(user_data.get("active_buffs") or {})}
-    current_reset_day = get_daily_0700_anchor_hkt_str()
-    mystery_count = (
-        int(user_data.get("daily_mystery_count") or 0)
-        if active_buffs.get("mystery_reset_day") == current_reset_day
-        else 0
-    )
-    boosted_matches = {int(x) for x in (active_buffs.get("boosted_matches") or [])}
-
-    if current_vip < 5:
-        raise HTTPException(
-            status_code=403,
-            detail=f"盲盒僅對 VIP 5 以上開放（目前為 VIP {current_vip}）。",
+    async with get_entity_lock(app_uuid):
+        user_resp = (
+            supabase.table("Users")
+            .select("bank, daily_lvl, current_streak, daily_mystery_count, active_buffs")
+            .eq("app_uuid", app_uuid)
+            .maybe_single()
+            .execute()
         )
+        user_data = getattr(user_resp, "data", None) if user_resp else None
+        if not user_data:
+            raise HTTPException(status_code=404, detail="User not found")
 
-    max_limit = min(5, current_vip - 4)
-    if mystery_count >= max_limit:
-        raise HTTPException(
-            status_code=403,
-            detail=f"今日盲盒次數已達上限（VIP {current_vip} 每日限開 {max_limit} 次）。",
+        current_vip = int(user_data.get("daily_lvl") or 1)
+        current_bank = int(user_data.get("bank") or 0)
+        current_streak = int(user_data.get("current_streak") or 0)
+        active_buffs = {**DEFAULT_ACTIVE_BUFFS, **(user_data.get("active_buffs") or {})}
+        current_reset_day = get_daily_0700_anchor_hkt_str()
+        mystery_count = (
+            int(user_data.get("daily_mystery_count") or 0)
+            if active_buffs.get("mystery_reset_day") == current_reset_day
+            else 0
         )
+        boosted_matches = {int(x) for x in (active_buffs.get("boosted_matches") or [])}
 
-    unit_cost = 10000 if current_streak >= 7 else 5000
-    cost = unit_cost * current_vip
-    if current_bank < cost:
-        raise HTTPException(status_code=400, detail=f"資金不足，購買盲盒需要 ${cost:,}。")
+        if current_vip < 5:
+            raise HTTPException(
+                status_code=403,
+                detail=f"盲盒僅對 VIP 5 以上開放（目前為 VIP {current_vip}）。",
+            )
 
-    events_resp = supabase.table("Events").select("*").eq("status", 0).execute()
-    events_data = getattr(events_resp, "data", []) if events_resp else []
-    if not events_data:
-        raise HTTPException(status_code=400, detail="目前沒有待開賽的盤口，無法抽取盲盒。")
+        max_limit = min(5, current_vip - 4)
+        if mystery_count >= max_limit:
+            raise HTTPException(
+                status_code=403,
+                detail=f"今日盲盒次數已達上限（VIP {current_vip} 每日限開 {max_limit} 次）。",
+            )
 
-    now_ts = int(time.time())
-    open_events = [
-        e for e in events_data
-        if e.get("commence_time") is None or int(e["commence_time"]) > now_ts
-    ]
-    if not open_events:
-        raise HTTPException(status_code=400, detail="目前沒有未開賽的盤口，無法抽取盲盒。")
+        unit_cost = 10000 if current_streak >= 7 else 5000
+        cost = unit_cost * current_vip
+        if current_bank < cost:
+            raise HTTPException(status_code=400, detail=f"資金不足，購買盲盒需要 ${cost:,}。")
 
-    bets_resp = supabase.table("Bets").select("event_id").eq("app_uuid", app_uuid).eq("status", 0).execute()
-    bet_event_ids = {
-        int(b["event_id"])
-        for b in (getattr(bets_resp, "data", []) if bets_resp else [])
-        if b.get("event_id") is not None
-    }
+        events_resp = supabase.table("Events").select("*").eq("status", 0).execute()
+        events_data = getattr(events_resp, "data", []) if events_resp else []
+        if not events_data:
+            raise HTTPException(status_code=400, detail="目前沒有待開賽的盤口，無法抽取盲盒。")
 
-    available_events = [e for e in open_events if int(e["event_id"]) not in bet_event_ids]
-    if not available_events:
-        raise HTTPException(
-            status_code=403,
-            detail="為防止對沖套利，你已經在所有待開賽事中下過注，暫時無空餘賽事可供盲盒狙擊。",
+        now_ts = int(time.time())
+        open_events = [
+            e for e in events_data
+            if e.get("commence_time") is None or int(e["commence_time"]) > now_ts
+        ]
+        if not open_events:
+            raise HTTPException(status_code=400, detail="目前沒有未開賽的盤口，無法抽取盲盒。")
+
+        bets_resp = supabase.table("Bets").select("event_id").eq("app_uuid", app_uuid).eq("status", 0).execute()
+        bet_event_ids = {
+            int(b["event_id"])
+            for b in (getattr(bets_resp, "data", []) if bets_resp else [])
+            if b.get("event_id") is not None
+        }
+
+        available_events = [e for e in open_events if int(e["event_id"]) not in bet_event_ids]
+        if not available_events:
+            raise HTTPException(
+                status_code=403,
+                detail="為防止對沖套利，你已經在所有待開賽事中下過注，暫時無空餘賽事可供盲盒狙擊。",
+            )
+
+        event = random.choice(available_events)
+        chosen_eid = int(event["event_id"])
+        choice = random.choice(["A", "B", "C"])
+        raw_odds = event["odds_a"] if choice == "A" else event["odds_b"] if choice == "B" else event["odds_c"]
+
+        is_fever_time = is_blood_moon_active()
+        is_p08_boosted = (chosen_eid in boosted_matches) and (not is_fever_time)
+        base_odds = get_standard_odds(raw_odds, is_p08_boosted=is_p08_boosted)
+
+        r = random.random()
+        if is_fever_time:
+            multiplier = round(3.0 + 4.0 * (1.0 - math.sqrt(r)), 2)
+        else:
+            multiplier = round(1.5 + 3.5 * (1.0 - math.sqrt(r)), 2)
+
+        final_odds = round(base_odds * multiplier, 2)
+
+        ledger_res = record_transaction(
+            app_uuid=app_uuid,
+            tx_type="mystery_box",
+            amount=-cost,
+            target_uuid="SYSTEM_ESCROW",
+            event_id=str(chosen_eid),
         )
+        if not ledger_res["success"]:
+            raise HTTPException(status_code=500, detail="盲盒扣款記帳失敗。")
 
-    event = random.choice(available_events)
-    chosen_eid = int(event["event_id"])
-    choice = random.choice(["A", "B", "C"])
-    raw_odds = event["odds_a"] if choice == "A" else event["odds_b"] if choice == "B" else event["odds_c"]
+        new_mystery_count = mystery_count + 1
+        active_buffs["mystery_reset_day"] = current_reset_day
+        supabase.table("Users").update({
+            "daily_mystery_count": new_mystery_count,
+            "active_buffs": active_buffs,
+        }).eq("app_uuid", app_uuid).execute()
 
-    is_fever_time = is_blood_moon_active()
-    is_p08_boosted = (chosen_eid in boosted_matches) and (not is_fever_time)
-    base_odds = get_standard_odds(raw_odds, is_p08_boosted=is_p08_boosted)
+        supabase.table("Bets").insert({
+            "app_uuid": app_uuid,
+            "event_id": chosen_eid,
+            "choice": choice,
+            "amount": cost,
+            "locked_odds": final_odds,
+            "status": 0,
+            "is_mystery_box": True,
+        }).execute()
 
-    r = random.random()
-    if is_fever_time:
-        multiplier = round(3.0 + 4.0 * (1.0 - math.sqrt(r)), 2)
-    else:
-        multiplier = round(1.5 + 3.5 * (1.0 - math.sqrt(r)), 2)
-
-    final_odds = round(base_odds * multiplier, 2)
-
-    ledger_res = record_transaction(
-        app_uuid=app_uuid,
-        tx_type="mystery_box",
-        amount=-cost,
-        target_uuid="SYSTEM_ESCROW",
-        event_id=str(chosen_eid),
-    )
-    if not ledger_res["success"]:
-        raise HTTPException(status_code=500, detail="盲盒扣款記帳失敗。")
-
-    new_mystery_count = mystery_count + 1
-    active_buffs["mystery_reset_day"] = current_reset_day
-    supabase.table("Users").update({
-        "daily_mystery_count": new_mystery_count,
-        "active_buffs": active_buffs,
-    }).eq("app_uuid", app_uuid).execute()
-
-    supabase.table("Bets").insert({
-        "app_uuid": app_uuid,
-        "event_id": chosen_eid,
-        "choice": choice,
-        "amount": cost,
-        "locked_odds": final_odds,
-        "status": 0,
-        "is_mystery_box": True,
-    }).execute()
-
-    return {
-        "message": "盲盒注單開啟成功！",
-        "event_id": str(chosen_eid),
-        "event_title": event["title"],
-        "choice": choice,
-        "cost": cost,
-        "p08_boost_applied": is_p08_boosted,
-        "base_odds": base_odds,
-        "multiplier": multiplier,
-        "final_odds": final_odds,
-        "new_bank": ledger_res["new_bank"],
-        "remaining_chances": max_limit - new_mystery_count,
-    }
+        return {
+            "message": "盲盒注單開啟成功！",
+            "event_id": str(chosen_eid),
+            "event_title": event["title"],
+            "choice": choice,
+            "cost": cost,
+            "p08_boost_applied": is_p08_boosted,
+            "base_odds": base_odds,
+            "multiplier": multiplier,
+            "final_odds": final_odds,
+            "new_bank": ledger_res["new_bank"],
+            "remaining_chances": max_limit - new_mystery_count,
+        }

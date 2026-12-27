@@ -4,7 +4,7 @@ import uuid
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from datetime import datetime, timezone
-from backend.utils.dependencies import supabase, UAT_MOCK_UUID, UAT_MASTER_PIN
+from backend.utils.dependencies import issue_agent_token, supabase, UAT_MOCK_UUID, UAT_MASTER_PIN
 from backend.utils.ledger import record_transaction, TREASURY_UUID
 from backend.routers.props import DEFAULT_ACTIVE_BUFFS, DEFAULT_PROP_PROBS
 
@@ -25,6 +25,25 @@ class BindRequest(BaseModel):
 
 class PinLoginRequest(BaseModel):
     pin: str
+
+def is_username_taken(clean_name: str, exclude_app_uuid: str | None = None) -> bool:
+    escaped = re.sub(r"([%_\\])", r"\\\1", clean_name)
+    dup_resp = (
+        supabase.table("Users")
+        .select("app_uuid, username")
+        .ilike("username", escaped)
+        .execute()
+    )
+    rows = getattr(dup_resp, "data", []) if dup_resp else []
+    target_lower = clean_name.lower()
+    for row in rows:
+        if exclude_app_uuid and row.get("app_uuid") == exclude_app_uuid:
+            continue
+        existing = str(row.get("username") or "").strip().lower()
+        if existing == target_lower:
+            return True
+    return False
+
 
 def _is_pin_taken(pin_str: str) -> bool:
     if pin_str == UAT_MASTER_PIN:
@@ -116,14 +135,7 @@ async def bind_app_account(req: BindRequest):
     if not re.match(r"^\d{4}$", clean_pin):
         raise HTTPException(status_code=400, detail="個人 PIN 碼必須為嚴格的 4 位純數字 (0000 ~ 9999)。")
 
-    dup_resp = (
-        supabase.table("Users")
-        .select("app_uuid")
-        .eq("username", clean_username)
-        .maybe_single()
-        .execute()
-    )
-    if dup_resp and getattr(dup_resp, "data", None):
+    if is_username_taken(clean_username):
         raise HTTPException(status_code=400, detail="此名稱已被其他玩家使用，請換一個名字！")
 
     if _is_pin_taken(clean_pin):
@@ -161,7 +173,7 @@ async def bind_app_account(req: BindRequest):
 
         return {
             "message": "歡迎加入 CasinOYS！請先每日簽到領取第一桶金。",
-            "access_token": f"AGENT_TOKEN::{new_app_uuid}",
+            "access_token": issue_agent_token(new_app_uuid),
             "app_uuid": new_app_uuid,
             "username": clean_username,
             "world_cup_rank": "ROOKIE (0000)",
@@ -223,6 +235,8 @@ async def bind_app_account(req: BindRequest):
         and not bool((u.get("active_buffs") or {}).get("is_admin"))
         and not str(u.get("user_id") or "").startswith(("ADMIN_", "ROOKIE_"))
     ]
+
+    users_list.sort(key=lambda u: (-int(u.get("glory_points") or 0), str(u.get("user_id") or "")))
 
     target_user_data = next((u for u in users_list if u["user_id"] == discord_id), None)
     if not target_user_data:
@@ -288,7 +302,7 @@ async def bind_app_account(req: BindRequest):
 
     return {
         "message": "Genesis airdrop claimed successfully.",
-        "access_token": f"AGENT_TOKEN::{new_app_uuid}",
+        "access_token": issue_agent_token(new_app_uuid),
         "app_uuid": new_app_uuid,
         "username": clean_username,
         "world_cup_rank": rank,
@@ -311,7 +325,7 @@ async def login_existing_agent(req: PinLoginRequest):
         uname = master_user.get("username") or "Mastermind"
         return {
             "message": f"⚡ 歡迎回來，最高指揮官 [{uname}]！已解鎖全系統管理與沙盒權限。",
-            "access_token": f"AGENT_TOKEN::{UAT_MOCK_UUID}",
+            "access_token": issue_agent_token(UAT_MOCK_UUID),
             "app_uuid": UAT_MOCK_UUID,
             "username": uname,
             "is_admin": True,
@@ -345,7 +359,7 @@ async def login_existing_agent(req: PinLoginRequest):
     is_admin_flag = (app_uuid == UAT_MOCK_UUID) or bool(matched_buffs.get("is_admin"))
     return {
         "message": f"歡迎回來，{uname}！",
-        "access_token": f"AGENT_TOKEN::{app_uuid}",
+        "access_token": issue_agent_token(app_uuid),
         "app_uuid": app_uuid,
         "username": uname,
         "is_admin": is_admin_flag,

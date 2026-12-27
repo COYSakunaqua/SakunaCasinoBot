@@ -5,6 +5,7 @@ import React, { useState, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PropItem, PendingEffect } from '@/types/casino';
+import { getChoiceLabel } from '@/utils/matchLabels';
 
 export const BankView: React.FC = () => {
   const {
@@ -103,7 +104,8 @@ export const BankView: React.FC = () => {
   const outcomeAmount = user?.outcome ?? 0;
   const netAmount = user?.net ?? 0;
 
-  const upgradeProgressPct = Math.min(100, Math.floor((bankAmount / Math.max(1, nextCost)) * 100));
+  const upgradeProgressPct =
+    nextCost <= 0 ? 100 : Math.min(100, Math.floor((bankAmount / nextCost) * 100));
 
   return (
     <main className="flex-1 overflow-y-auto pb-24 space-y-4 p-4">
@@ -606,7 +608,7 @@ export const BankView: React.FC = () => {
                     className="p-2 bg-black/60 border border-white/10 flex items-center justify-between gap-2 text-[11px]"
                   >
                     <span className="truncate">
-                      {b.event_title || `EVENT #${b.event_id}`} | PICK: <strong className="text-white">{b.choice}</strong>
+                      {b.event_title || `EVENT #${b.event_id}`} | PICK: <strong className="text-white">{getChoiceLabel(b.event_title, b.choice)}</strong>
                     </span>
                     <span className="text-emerald-400 shrink-0">
                       ${Number(b.amount).toLocaleString()} @ {b.locked_odds}x

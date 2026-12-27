@@ -23,6 +23,7 @@ from backend.utils.dependencies import (
 from backend.utils.ledger import (
     TREASURY_UUID,
     calculate_tax_rate,
+    get_entity_lock,
     is_blood_moon_active,
     record_transaction,
 )
@@ -233,7 +234,21 @@ def _teams_match(title: str, home_name: str, away_name: str) -> bool:
     nh2, na2 = _normalize_team_name(home_name), _normalize_team_name(away_name)
     return _single_team_match(nh1, nh2) and _single_team_match(na1, na2)
 
-def _is_user_tax_free(active_buffs: dict, now_utc: datetime) -> bool:
+def _was_leech_active_before_kickoff(leech: dict, kickoff_ts: Optional[int]) -> bool:
+    if kickoff_ts is None:
+        return True
+    exp_str = leech.get("expires_at")
+    if not exp_str:
+        return False
+    try:
+        exp_dt = datetime.fromisoformat(str(exp_str).replace("Z", "+00:00"))
+        activated_dt = exp_dt - timedelta(hours=24)
+        return int(activated_dt.timestamp()) < kickoff_ts
+    except Exception:
+        return False
+
+
+def _is_user_tax_free(active_buffs: dict, now_utc: datetime, kickoff_ts: Optional[int] = None) -> bool:
     if not active_buffs:
         return False
     until_str = active_buffs.get("tax_free_until")
@@ -241,7 +256,14 @@ def _is_user_tax_free(active_buffs: dict, now_utc: datetime) -> bool:
         return False
     try:
         until_dt = datetime.fromisoformat(until_str.replace("Z", "+00:00"))
-        return now_utc < until_dt
+        if now_utc >= until_dt:
+            return False
+        started_str = active_buffs.get("tax_free_started_at")
+        if kickoff_ts is not None and started_str:
+            started_dt = datetime.fromisoformat(str(started_str).replace("Z", "+00:00"))
+            if int(started_dt.timestamp()) >= kickoff_ts:
+                return False
+        return True
     except Exception:
         return False
 
@@ -249,6 +271,16 @@ async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
     """對單一賽事依據指定勝方 ('A'/'B'/'C') 執行完整結算（含 P01 吸血、富人稅、P09 免稅盾、血月退水）"""
     now_utc = datetime.now(timezone.utc)
     is_fever_time = is_blood_moon_active()
+
+    ev_resp = (
+        supabase.table("Events")
+        .select("event_id, commence_time")
+        .eq("event_id", event_id)
+        .maybe_single()
+        .execute()
+    )
+    ev_row = getattr(ev_resp, "data", None) if ev_resp else None
+    kickoff_ts = int(ev_row["commence_time"]) if (ev_row and ev_row.get("commence_time") is not None) else None
 
     leeches_resp = (
         supabase.table("Active_Effects")
@@ -314,7 +346,10 @@ async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
 
         if is_win:
             gross_payout = int(bet_amount * locked_odds)
-            victim_leeches = [l for l in active_leeches if l.get("target_uuid") == app_uuid]
+            victim_leeches = [
+                l for l in active_leeches
+                if l.get("target_uuid") == app_uuid and _was_leech_active_before_kickoff(l, kickoff_ts)
+            ]
             total_leeched_from_victim = 0
 
             for leech in victim_leeches:
@@ -333,7 +368,7 @@ async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
 
             remaining_payout = max(0, gross_payout - total_leeched_from_victim)
             tax_amount = 0
-            is_tax_shielded = _is_user_tax_free(active_buffs, now_utc)
+            is_tax_shielded = _is_user_tax_free(active_buffs, now_utc, kickoff_ts=kickoff_ts)
             if (not is_fever_time) and (not is_tax_shielded) and remaining_payout > 0:
                 tax_rate = calculate_tax_rate(vip_lvl)
                 tax_amount = int(remaining_payout * tax_rate)
@@ -554,7 +589,13 @@ async def fetch_and_open_matches() -> int:
     now_ts = int(time.time())
     horizon_ts = now_ts + (48 * 3600)
 
-    existing_resp = supabase.table("Events").select("title, creator_id").eq("status", 0).execute()
+    existing_resp = (
+        supabase.table("Events")
+        .select("title, creator_id")
+        .order("event_id", desc=True)
+        .limit(1000)
+        .execute()
+    )
     existing_rows = getattr(existing_resp, "data", []) if existing_resp else []
     existing_keys = {r.get("creator_id") for r in existing_rows if r.get("creator_id")}
     existing_titles = {r.get("title") for r in existing_rows if r.get("title")}
@@ -596,17 +637,19 @@ async def fetch_and_open_matches() -> int:
                     continue
 
                 bookmakers = m.get("bookmakers") or []
-                if not bookmakers:
-                    continue
-                markets = bookmakers[0].get("markets") or []
-                h2h_outcomes = next((mk.get("outcomes") for mk in markets if mk.get("key") == "h2h"), None)
-                if not h2h_outcomes:
-                    continue
-
-                odds_map = {o.get("name"): float(o.get("price") or 1.0) for o in h2h_outcomes}
-                odds_a = odds_map.get(home_team)
-                odds_b = odds_map.get("Draw")
-                odds_c = odds_map.get(away_team)
+                odds_a = odds_b = odds_c = None
+                for bm in bookmakers:
+                    markets = bm.get("markets") or []
+                    h2h_outcomes = next((mk.get("outcomes") for mk in markets if mk.get("key") == "h2h"), None)
+                    if not h2h_outcomes:
+                        continue
+                    odds_map = {o.get("name"): float(o.get("price") or 0.0) for o in h2h_outcomes}
+                    cand_a = odds_map.get(home_team)
+                    cand_b = odds_map.get("Draw")
+                    cand_c = odds_map.get(away_team)
+                    if cand_a and cand_b and cand_c and cand_a > 1.0 and cand_b > 1.0 and cand_c > 1.0:
+                        odds_a, odds_b, odds_c = cand_a, cand_b, cand_c
+                        break
 
                 if not (odds_a and odds_b and odds_c):
                     continue
@@ -846,85 +889,88 @@ async def auto_settle_pending_events() -> dict:
     }
 
 async def run_settlement_engine() -> dict:
-    try:
-        await process_matured_vaults()
-        await discard_all_expired_p10_spy_glasses()
-        supabase.table("Users").update({"daily_mystery_count": 0}).neq("user_id", TREASURY_UUID).execute()
+    async with get_entity_lock("__SETTLEMENT__"):
+        try:
+            await process_matured_vaults()
+            await discard_all_expired_p10_spy_glasses()
 
-        now_utc = datetime.now(timezone.utc)
-        now_hkt = datetime.now(HKT)
-        now_ts = int(time.time())
+            now_utc = datetime.now(timezone.utc)
+            now_hkt = datetime.now(HKT)
+            now_ts = int(time.time())
 
-        settle_summary = await auto_settle_pending_events()
+            settle_summary = await auto_settle_pending_events()
 
-        if now_hkt.weekday() == 0 and now_hkt.hour >= 7:
-            await process_weekly_championship_rewards()
+            opened_count = await fetch_and_open_matches()
 
-        opened_count = await fetch_and_open_matches()
+            # 先判定血月點火，再發週冠 10% 國庫分紅，避免週一剛好達標卻被抽乾
+            state_res = supabase.table("System_State").select("*").eq("id", 1).maybe_single().execute()
+            sys_state = getattr(state_res, "data", None) if state_res else None
+            fever_count = int(sys_state.get("fever_count") or 1) if sys_state else 1
+            force_horn = bool(sys_state.get("force_blood_moon_next_day")) if sys_state else False
 
-        state_res = supabase.table("System_State").select("*").eq("id", 1).maybe_single().execute()
-        sys_state = getattr(state_res, "data", None) if state_res else None
-        fever_count = int(sys_state.get("fever_count") or 1) if sys_state else 1
-        force_horn = bool(sys_state.get("force_blood_moon_next_day")) if sys_state else False
+            next_day_0700 = (now_hkt + timedelta(days=1)).replace(hour=7, minute=0, second=0, microsecond=0)
 
-        next_day_0700 = (now_hkt + timedelta(days=1)).replace(hour=7, minute=0, second=0, microsecond=0)
-
-        if force_horn:
-            supabase.table("System_State").update({
-                "blood_moon_expires_at": next_day_0700.isoformat(),
-                "force_blood_moon_next_day": False,
-                "updated_at": now_utc.isoformat(),
-            }).eq("id", 1).execute()
-            print("🎺 [Blood Moon Horn] 血月號角生效！強制開啟 24 小時血月狂熱！")
-
-        elif not is_blood_moon_active():
-            treasury_res = (
-                supabase.table("Users")
-                .select("bank")
-                .eq("app_uuid", TREASURY_UUID)
-                .maybe_single()
-                .execute()
-            )
-            treasury_data = getattr(treasury_res, "data", None) if treasury_res else None
-            treasury_bank = int(treasury_data.get("bank") or 0) if treasury_data else 0
-
-            active_events_resp = supabase.table("Events").select("event_id, commence_time").eq("status", 0).execute()
-            active_events = getattr(active_events_resp, "data", []) if active_events_resp else []
-            today_matches_count = sum(
-                1 for e in active_events
-                if e.get("commence_time") is None or int(e["commence_time"]) > now_ts
-            )
-            fever_threshold = min(500000, 10000 * (fever_count ** 2))
-
-            if (treasury_bank >= fever_threshold) and (today_matches_count >= 5):
-                record_transaction(
-                    app_uuid=TREASURY_UUID,
-                    tx_type="blood_moon_burn",
-                    amount=-fever_threshold,
-                    target_uuid="SYSTEM_BURN",
-                )
-                new_fever_count = fever_count + 1
+            if force_horn:
                 supabase.table("System_State").update({
-                    "fever_count": new_fever_count,
                     "blood_moon_expires_at": next_day_0700.isoformat(),
+                    "force_blood_moon_next_day": False,
                     "updated_at": now_utc.isoformat(),
                 }).eq("id", 1).execute()
+                print("🎺 [Blood Moon Horn] 血月號角生效！強制開啟 24 小時血月狂熱！")
 
-        return {
-            "settlement": settle_summary,
-            "new_matches_opened": opened_count,
-            "blood_moon_active": is_blood_moon_active(),
-            "error": None,
-        }
+            elif not is_blood_moon_active():
+                treasury_res = (
+                    supabase.table("Users")
+                    .select("bank")
+                    .eq("app_uuid", TREASURY_UUID)
+                    .maybe_single()
+                    .execute()
+                )
+                treasury_data = getattr(treasury_res, "data", None) if treasury_res else None
+                treasury_bank = int(treasury_data.get("bank") or 0) if treasury_data else 0
 
-    except Exception as e:
-        print(f"🚨 [Settlement Engine Fatal Error] 結算引擎發生異常: {e}")
-        return {
-            "settlement": None,
-            "new_matches_opened": 0,
-            "blood_moon_active": is_blood_moon_active(),
-            "error": str(e),
-        }
+                active_events_resp = supabase.table("Events").select("event_id, commence_time").eq("status", 0).execute()
+                active_events = getattr(active_events_resp, "data", []) if active_events_resp else []
+                today_matches_count = sum(
+                    1 for e in active_events
+                    if e.get("commence_time") is None or int(e["commence_time"]) > now_ts
+                )
+                fever_threshold = min(500000, 10000 * (fever_count ** 2))
+
+                if (treasury_bank >= fever_threshold) and (today_matches_count >= 5):
+                    burn_res = record_transaction(
+                        app_uuid=TREASURY_UUID,
+                        tx_type="blood_moon_burn",
+                        amount=-fever_threshold,
+                        target_uuid="SYSTEM_BURN",
+                    )
+                    if burn_res["success"]:
+                        new_fever_count = fever_count + 1
+                        supabase.table("System_State").update({
+                            "fever_count": new_fever_count,
+                            "blood_moon_expires_at": next_day_0700.isoformat(),
+                            "updated_at": now_utc.isoformat(),
+                        }).eq("id", 1).execute()
+
+            # 週冠結算不再鎖死 weekday == 0；內部已有 week_tag 冪等防重，週二補跑亦可自動補發
+            if now_utc >= get_weekly_reset_anchor_utc():
+                await process_weekly_championship_rewards()
+
+            return {
+                "settlement": settle_summary,
+                "new_matches_opened": opened_count,
+                "blood_moon_active": is_blood_moon_active(),
+                "error": None,
+            }
+
+        except Exception as e:
+            print(f"🚨 [Settlement Engine Fatal Error] 結算引擎發生異常: {e}")
+            return {
+                "settlement": None,
+                "new_matches_opened": 0,
+                "blood_moon_active": is_blood_moon_active(),
+                "error": str(e),
+            }
 
 async def _execute_revert_by_event_id(target_event_id: int) -> dict:
     event_str = str(target_event_id)
@@ -995,6 +1041,69 @@ async def _execute_revert_by_event_id(target_event_id: int) -> dict:
         "event_id": event_str,
         "compensating_transactions_issued": reverted_count,
         "message": f"賽事 #{event_str} 結算已無損沖銷倒帶 ({reverted_count} 筆帳務退回)，所有相關注單已恢復為待結算狀態！",
+    }
+
+
+async def _execute_void_by_event_id(target_event_id: int) -> dict:
+    event_str = str(target_event_id)
+    ev_resp = (
+        supabase.table("Events")
+        .select("event_id, status")
+        .eq("event_id", target_event_id)
+        .maybe_single()
+        .execute()
+    )
+    ev_row = getattr(ev_resp, "data", None) if ev_resp else None
+    if not ev_row:
+        raise HTTPException(status_code=404, detail=f"找不到賽事 #{event_str}。")
+
+    if int(ev_row.get("status") or 0) == 2:
+        await _execute_revert_by_event_id(target_event_id)
+
+    bets_resp = (
+        supabase.table("Bets")
+        .select("bet_id, app_uuid, amount")
+        .eq("event_id", target_event_id)
+        .eq("status", 0)
+        .execute()
+    )
+    bets = getattr(bets_resp, "data", []) if bets_resp else []
+
+    refunded_count = 0
+    for idx, bet in enumerate(bets):
+        if idx % 10 == 0:
+            await asyncio.sleep(0.05)
+        bet_id = bet["bet_id"]
+        upd = (
+            supabase.table("Bets")
+            .update({"status": -2})
+            .eq("bet_id", bet_id)
+            .eq("status", 0)
+            .execute()
+        )
+        if not getattr(upd, "data", None):
+            continue
+        amt = int(bet.get("amount") or 0)
+        if amt > 0:
+            record_transaction(
+                app_uuid=bet["app_uuid"],
+                tx_type="bet_void_refund",
+                amount=amt,
+                target_uuid="SYSTEM_ESCROW",
+                event_id=event_str,
+            )
+        refunded_count += 1
+
+    supabase.table("Events").update({
+        "status": -1,
+        "winning_choice": "VOID",
+    }).eq("event_id", target_event_id).execute()
+
+    return {
+        "status": "voided",
+        "event_id": event_str,
+        "refunded_bets": refunded_count,
+        "message": f"🚫 賽事 #{event_str} 已取消並全額退還 {refunded_count} 筆注單本金！",
     }
 
 async def _execute_respec_all_players() -> dict:
@@ -1299,6 +1408,14 @@ async def execute_mastermind_admin_action(
         res = await _execute_revert_by_event_id(eid)
         return {"message": res["message"]}
 
+    # 1B. 取消延期賽事並全額退還本金 (Void & Refund Event)
+    elif act == "VOID_EVENT":
+        eid = int(payload.get("event_id") or 0)
+        if eid <= 0:
+            raise HTTPException(status_code=400, detail="請輸入有效的賽事 Event ID。")
+        res = await _execute_void_by_event_id(eid)
+        return {"message": res["message"]}
+
     # 2. 全服雙樹洗點與退還點數 (Respec & Refund All TP/PP)
     elif act == "RESPEC_ALL":
         res = await _execute_respec_all_players()
@@ -1337,6 +1454,8 @@ async def execute_mastermind_admin_action(
     elif act == "CLEAR_BELT_AND_COOLDOWNS":
         supabase.table("Active_Effects").update({"status": 1}).eq("owner_uuid", app_uuid).eq("status", 0).execute()
         buffs["tax_free_until"] = None
+        buffs["tax_free_started_at"] = None
+        buffs["p07_ignited_on"] = None
         buffs["last_supply_claim"] = None
         buffs["last_username_change"] = None
         buffs["boosted_matches"] = []

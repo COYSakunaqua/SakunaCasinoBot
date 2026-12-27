@@ -1,4 +1,6 @@
 # backend/utils/dependencies.py
+import hashlib
+import hmac
 import os
 from fastapi import HTTPException, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -114,11 +116,28 @@ class UserContext:
 
 security = HTTPBearer()
 
+def _get_token_secret() -> bytes:
+    raw = (
+        os.getenv("TOKEN_SECRET")
+        or os.getenv("CRON_SECRET")
+        or SUPABASE_KEY
+        or "casinoys-v65-fallback-secret"
+    ).strip()
+    return raw.encode("utf-8")
+
+
+def issue_agent_token(app_uuid: str) -> str:
+    clean_uid = str(app_uuid).strip()
+    msg = f"AGENT_TOKEN::{clean_uid}".encode("utf-8")
+    sig = hmac.new(_get_token_secret(), msg, hashlib.sha256).hexdigest()
+    return f"AGENT_TOKEN::{clean_uid}::{sig}"
+
+
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     """
     V6.5 身分驗證攔截器。自動解析 Bearer Token：
-    1. 支援 DEV_UAT_TOKEN 本地測試後門
-    2. 支援 AGENT_TOKEN::<app_uuid> 零摩擦極速通行證 (免 Email 登入)
+    1. 支援 DEV_UAT_TOKEN 本地測試後門 (Production 鎖死)
+    2. 支援 HMAC-SHA256 簽章版 AGENT_TOKEN::<app_uuid>::<sig>
     3. 相容標準 Supabase Auth JWT
     """
     token = credentials.credentials.strip()
@@ -129,11 +148,29 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
             raise HTTPException(status_code=401, detail="DEV_UAT_TOKEN is disabled in production.")
         return UserContext(user_id=UAT_MOCK_UUID)
 
-    # 2. V6.5 零摩擦極速通行證 (Callsign + PIN 簽發之永久 Token)
+    # 2. V6.5 HMAC 簽章通行證
     if token.startswith("AGENT_TOKEN::"):
-        extracted_uuid = token.split("AGENT_TOKEN::", 1)[1].strip()
-        if not extracted_uuid:
-            raise HTTPException(status_code=401, detail="Invalid Agent Token format.")
+        parts = token.split("::")
+        if len(parts) != 3:
+            raise HTTPException(
+                status_code=401,
+                detail="登入憑證已更新或無效，請重新輸入 4 位數 PIN 登入。",
+            )
+        _, extracted_uuid, provided_sig = parts
+        extracted_uuid = extracted_uuid.strip()
+        provided_sig = provided_sig.strip()
+        if not extracted_uuid or extracted_uuid.upper() == "TREASURY":
+            raise HTTPException(
+                status_code=401,
+                detail="登入憑證已更新或無效，請重新輸入 4 位數 PIN 登入。",
+            )
+        msg = f"AGENT_TOKEN::{extracted_uuid}".encode("utf-8")
+        expected_sig = hmac.new(_get_token_secret(), msg, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(provided_sig, expected_sig):
+            raise HTTPException(
+                status_code=401,
+                detail="登入憑證已更新或無效，請重新輸入 4 位數 PIN 登入。",
+            )
         return UserContext(user_id=extracted_uuid)
 
     # 3. 相容標準 Supabase JWT 解碼與驗證
@@ -144,5 +181,8 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         real_uuid = auth_res.user.id
     except Exception as e:
         raise HTTPException(status_code=401, detail=f"Token validation failed: {str(e)}")
+
+    if str(real_uuid).strip().upper() == "TREASURY":
+        raise HTTPException(status_code=401, detail="Forbidden system identity.")
 
     return UserContext(user_id=real_uuid)

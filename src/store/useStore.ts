@@ -146,6 +146,7 @@ export const useStore = create<CasinoStore>((set, get) => {
     if (!cfg || cfg._silentWarmup) return false;
     const status = err?.response?.status;
     const isGatewayErr = status === 502 || status === 503 || status === 504;
+    const isRetryableWriteErr = status === 502 || status === 503;
     const isNetworkErr =
       !err?.response && (err?.code === 'ERR_NETWORK' || err?.code === 'ECONNABORTED');
     const method = (cfg.method || 'get').toLowerCase();
@@ -158,8 +159,8 @@ export const useStore = create<CasinoStore>((set, get) => {
     if (isSafeEndpoint) {
       return isGatewayErr || isNetworkErr;
     }
-    // 非冪等寫入請求僅於邊緣閘道 502/503/504 重試（尚未送達 uvicorn）
-    return isGatewayErr;
+    // 非冪等寫入請求僅於 502/503 重試，排除可能已送達後端執行的 504 逾時
+    return isRetryableWriteErr;
   };
 
   api.interceptors.request.use((config) => {

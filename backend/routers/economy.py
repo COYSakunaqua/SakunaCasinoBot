@@ -8,7 +8,7 @@ import random
 from datetime import datetime, timezone, timedelta
 
 from backend.utils.dependencies import get_current_user, is_production, supabase, UAT_MOCK_UUID
-from backend.utils.ledger import record_transaction, TREASURY_UUID, is_blood_moon_active
+from backend.utils.ledger import get_entity_lock, record_transaction, TREASURY_UUID, is_blood_moon_active
 from backend.routers.props import (
     DEFAULT_ACTIVE_BUFFS,
     DEFAULT_PROP_PROBS,
@@ -159,7 +159,8 @@ async def get_economy_overview(user = Depends(get_current_user)):
             total_discount_pct += disc
 
     base_upgrade_cost = 12500 * (current_vip ** 2)
-    discounted_upgrade_cost = int(base_upgrade_cost * max(0.0, 1.0 - (total_discount_pct / 100.0)))
+    effective_discount_pct = min(100, max(0, total_discount_pct))
+    discounted_upgrade_cost = (base_upgrade_cost * (100 - effective_discount_pct)) // 100
 
     lb_resp = (
         supabase.table("Users")
@@ -255,139 +256,142 @@ async def upgrade_vip(user = Depends(get_current_user)):
     await process_matured_vaults()
     app_uuid = user.id
 
-    user_resp = (
-        supabase.table("Users")
-        .select("bank, daily_lvl, talent_points, prop_points, inventory, active_buffs")
-        .eq("app_uuid", app_uuid)
-        .maybe_single()
-        .execute()
-    )
-    user_data = getattr(user_resp, "data", None) if user_resp else None
-
-    if not user_data:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    current_vip = int(user_data.get("daily_lvl") or 1)
-    current_bank = int(user_data.get("bank") or 0)
-    current_tp = int(user_data.get("talent_points") or 0)
-    current_pp = int(user_data.get("prop_points") or 0)
-    inventory = list(user_data.get("inventory") or [])
-    active_buffs = dict(user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
-
-    total_discount_pct = int(active_buffs.get("upgrade_discount_pct") or 0)
-    remaining_inventory = []
-    for item in inventory:
-        if item.get("prop_code") == "P06":
-            tier = item.get("tier", "weaker")
-            disc = (8 if current_vip <= 10 else 4) if tier == "weaker" else (16 if current_vip <= 10 else 8)
-            total_discount_pct += disc
-        else:
-            remaining_inventory.append(item)
-
-    base_cost = 12500 * (current_vip ** 2)
-    effective_multiplier = max(0.0, 1.0 - (total_discount_pct / 100.0))
-    upgrade_cost = int(base_cost * effective_multiplier)
-
-    if current_bank < upgrade_cost:
-        raise HTTPException(
-            status_code=400,
-            detail=f"資金不足，升級至 VIP {current_vip + 1} 需要 ${upgrade_cost:,} (已折抵 {total_discount_pct}%)。",
+    async with get_entity_lock(app_uuid):
+        user_resp = (
+            supabase.table("Users")
+            .select("bank, daily_lvl, talent_points, prop_points, inventory, active_buffs")
+            .eq("app_uuid", app_uuid)
+            .maybe_single()
+            .execute()
         )
+        user_data = getattr(user_resp, "data", None) if user_resp else None
 
-    ledger_res = record_transaction(
-        app_uuid=app_uuid,
-        tx_type="vip_upgrade",
-        amount=-upgrade_cost,
-        target_uuid="SYSTEM_SINK",
-    )
-    if not ledger_res["success"]:
-        raise HTTPException(status_code=500, detail="升級扣款記帳失敗。")
+        if not user_data:
+            raise HTTPException(status_code=404, detail="User not found")
 
-    new_vip = current_vip + 1
-    new_tp = current_tp + 1
-    new_pp = current_pp + 1
-    active_buffs["upgrade_discount_pct"] = 0
+        current_vip = int(user_data.get("daily_lvl") or 1)
+        current_bank = int(user_data.get("bank") or 0)
+        current_tp = int(user_data.get("talent_points") or 0)
+        current_pp = int(user_data.get("prop_points") or 0)
+        inventory = list(user_data.get("inventory") or [])
+        active_buffs = dict(user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
 
-    supabase.table("Users").update({
-        "daily_lvl": new_vip,
-        "talent_points": new_tp,
-        "prop_points": new_pp,
-        "inventory": remaining_inventory,
-        "active_buffs": active_buffs,
-    }).eq("app_uuid", app_uuid).execute()
+        running_discount_pct = int(active_buffs.get("upgrade_discount_pct") or 0)
+        remaining_inventory = []
+        for item in inventory:
+            if item.get("prop_code") == "P06" and running_discount_pct < 100:
+                tier = item.get("tier", "weaker")
+                disc = (8 if current_vip <= 10 else 4) if tier == "weaker" else (16 if current_vip <= 10 else 8)
+                running_discount_pct += disc
+            else:
+                remaining_inventory.append(item)
 
-    return {
-        "message": "升級成功",
-        "new_vip": new_vip,
-        "base_cost": base_cost,
-        "discount_applied_pct": total_discount_pct,
-        "final_cost_paid": upgrade_cost,
-        "new_bank": ledger_res["new_bank"],
-        "talent_points": new_tp,
-        "prop_points": new_pp,
-    }
+        total_discount_pct = running_discount_pct
+        effective_pct = min(100, max(0, total_discount_pct))
+        base_cost = 12500 * (current_vip ** 2)
+        upgrade_cost = (base_cost * (100 - effective_pct)) // 100
+
+        if current_bank < upgrade_cost:
+            raise HTTPException(
+                status_code=400,
+                detail=f"資金不足，升級至 VIP {current_vip + 1} 需要 ${upgrade_cost:,} (已折抵 {effective_pct}%)。",
+            )
+
+        ledger_res = record_transaction(
+            app_uuid=app_uuid,
+            tx_type="vip_upgrade",
+            amount=-upgrade_cost,
+            target_uuid="SYSTEM_SINK",
+        )
+        if not ledger_res["success"]:
+            raise HTTPException(status_code=500, detail="升級扣款記帳失敗。")
+
+        new_vip = current_vip + 1
+        new_tp = current_tp + 1
+        new_pp = current_pp + 1
+        active_buffs["upgrade_discount_pct"] = 0
+
+        supabase.table("Users").update({
+            "daily_lvl": new_vip,
+            "talent_points": new_tp,
+            "prop_points": new_pp,
+            "inventory": remaining_inventory,
+            "active_buffs": active_buffs,
+        }).eq("app_uuid", app_uuid).execute()
+
+        return {
+            "message": "升級成功",
+            "new_vip": new_vip,
+            "base_cost": base_cost,
+            "discount_applied_pct": effective_pct,
+            "final_cost_paid": upgrade_cost,
+            "new_bank": ledger_res["new_bank"],
+            "talent_points": new_tp,
+            "prop_points": new_pp,
+        }
 
 @router.post("/allocate_talent")
 async def allocate_talent(req: AllocateTalentRequest, user = Depends(get_current_user)):
     app_uuid = user.id
 
-    user_resp = (
-        supabase.table("Users")
-        .select("talent_points, rng_talents, active_buffs")
-        .eq("app_uuid", app_uuid)
-        .maybe_single()
-        .execute()
-    )
-    user_data = getattr(user_resp, "data", None) if user_resp else None
+    async with get_entity_lock(app_uuid):
+        user_resp = (
+            supabase.table("Users")
+            .select("talent_points, rng_talents, active_buffs")
+            .eq("app_uuid", app_uuid)
+            .maybe_single()
+            .execute()
+        )
+        user_data = getattr(user_resp, "data", None) if user_resp else None
 
-    if not user_data or int(user_data.get("talent_points") or 0) < 1:
-        raise HTTPException(status_code=400, detail="天賦點數不足。")
+        if not user_data or int(user_data.get("talent_points") or 0) < 1:
+            raise HTTPException(status_code=400, detail="天賦點數不足。")
 
-    raw_talents = user_data.get("rng_talents") or DEFAULT_TALENTS
-    talents = {k: float(raw_talents.get(k, DEFAULT_TALENTS[k])) for k in DEFAULT_TALENTS}
+        raw_talents = user_data.get("rng_talents") or DEFAULT_TALENTS
+        talents = {k: float(raw_talents.get(k, DEFAULT_TALENTS[k])) for k in DEFAULT_TALENTS}
 
-    if req.target_stat not in talents or req.target_stat == "redraw":
-        raise HTTPException(status_code=400, detail="無效的目標屬性。")
+        if req.target_stat not in talents or req.target_stat == "redraw":
+            raise HTTPException(status_code=400, detail="無效的目標屬性。")
 
-    if req.route == "aggressive":
-        talents[req.target_stat] = round(talents[req.target_stat] + 1.5, 2)
-        talents["redraw"] = round(talents["redraw"] - 1.5, 2)
-    elif req.route == "defensive":
-        talents[req.target_stat] = round(talents[req.target_stat] - 2.0, 2)
-        talents["redraw"] = round(talents["redraw"] + 2.0, 2)
-    else:
-        raise HTTPException(status_code=400, detail="無效的升級路線 (僅限 aggressive 或 defensive)。")
+        if req.route == "aggressive":
+            talents[req.target_stat] = round(talents[req.target_stat] + 1.5, 2)
+            talents["redraw"] = round(talents["redraw"] - 1.5, 2)
+        elif req.route == "defensive":
+            talents[req.target_stat] = round(talents[req.target_stat] - 2.0, 2)
+            talents["redraw"] = round(talents["redraw"] + 2.0, 2)
+        else:
+            raise HTTPException(status_code=400, detail="無效的升級路線 (僅限 aggressive 或 defensive)。")
 
-    if talents["jackpot"] < 1.0:
-        raise HTTPException(status_code=400, detail="Jackpot 機率不得低於 1%。")
-    if talents["jackpot"] > 5.0:
-        raise HTTPException(status_code=400, detail="Jackpot 機率已達 5% 上限。")
+        if talents["jackpot"] < 1.0:
+            raise HTTPException(status_code=400, detail="Jackpot 機率不得低於 1%。")
+        if talents["jackpot"] > 5.0:
+            raise HTTPException(status_code=400, detail="Jackpot 機率已達 5% 上限。")
 
-    for stat_name in ["normal", "lucky", "unlucky", "redraw"]:
-        if talents[stat_name] <= 5.0:
-            raise HTTPException(
-                status_code=400,
-                detail=f"{stat_name.upper()} 機率必須大於 5%（計算結果為 {talents[stat_name]}%）。",
-            )
+        for stat_name in ["normal", "lucky", "unlucky", "redraw"]:
+            if talents[stat_name] <= 5.0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{stat_name.upper()} 機率必須大於 5%（計算結果為 {talents[stat_name]}%）。",
+                )
 
-    if talents["redraw"] > 15.0:
-        raise HTTPException(status_code=400, detail="Redraw 機率不得超過 15% 上限。")
+        if talents["redraw"] > 15.0:
+            raise HTTPException(status_code=400, detail="Redraw 機率不得超過 15% 上限。")
 
-    new_tp = int(user_data["talent_points"]) - 1
-    active_buffs = dict(user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
-    active_buffs["spent_talent_points"] = int(active_buffs.get("spent_talent_points") or 0) + 1
+        new_tp = int(user_data["talent_points"]) - 1
+        active_buffs = dict(user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
+        active_buffs["spent_talent_points"] = int(active_buffs.get("spent_talent_points") or 0) + 1
 
-    supabase.table("Users").update({
-        "rng_talents": talents,
-        "talent_points": new_tp,
-        "active_buffs": active_buffs,
-    }).eq("app_uuid", app_uuid).execute()
+        supabase.table("Users").update({
+            "rng_talents": talents,
+            "talent_points": new_tp,
+            "active_buffs": active_buffs,
+        }).eq("app_uuid", app_uuid).execute()
 
-    return {
-        "message": "天賦分配成功",
-        "new_talents": talents,
-        "remaining_talent_points": new_tp,
-    }
+        return {
+            "message": "天賦分配成功",
+            "new_talents": talents,
+            "remaining_talent_points": new_tp,
+        }
 
 @router.post("/daily")
 async def daily_claim(
@@ -397,111 +401,121 @@ async def daily_claim(
     await process_matured_vaults()
     app_uuid = user.id
 
-    user_resp = supabase.table("Users").select("*").eq("app_uuid", app_uuid).maybe_single().execute()
-    user_data = getattr(user_resp, "data", None) if user_resp else None
+    async with get_entity_lock(app_uuid):
+        user_resp = supabase.table("Users").select("*").eq("app_uuid", app_uuid).maybe_single().execute()
+        user_data = getattr(user_resp, "data", None) if user_resp else None
 
-    if not user_data:
-        raise HTTPException(status_code=404, detail="User not found")
+        if not user_data:
+            raise HTTPException(status_code=404, detail="User not found")
 
-    hkt_now = datetime.now(HKT)
-    today_str = hkt_now.strftime("%Y-%m-%d")
-    last_claim = user_data.get("last_claim")
+        hkt_now = datetime.now(HKT)
+        today_str = hkt_now.strftime("%Y-%m-%d")
+        last_claim = user_data.get("last_claim")
 
-    if last_claim == today_str:
-        raise HTTPException(status_code=400, detail="今日已經領取過每日簽到資金，請明日 00:00 HKT 後再來。")
+        if last_claim == today_str:
+            raise HTTPException(status_code=400, detail="今日已經領取過每日簽到資金，請明日 00:00 HKT 後再來。")
 
-    current_streak = int(user_data.get("current_streak") or 0)
-    if last_claim:
-        try:
-            last_claim_date = datetime.strptime(last_claim, "%Y-%m-%d").date()
-            if (hkt_now.date() - last_claim_date).days == 1:
-                current_streak += 1
-            else:
+        active_buffs = dict(user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
+        current_streak = int(user_data.get("current_streak") or 0)
+        p07_ignited_today = active_buffs.get("p07_ignited_on") == today_str
+
+        if p07_ignited_today and current_streak >= 7:
+            current_streak = max(7, current_streak)
+            active_buffs["p07_ignited_on"] = None
+        elif last_claim:
+            try:
+                last_claim_date = datetime.strptime(last_claim, "%Y-%m-%d").date()
+                if (hkt_now.date() - last_claim_date).days == 1:
+                    current_streak += 1
+                else:
+                    current_streak = 1
+            except ValueError:
                 current_streak = 1
-        except ValueError:
+        else:
             current_streak = 1
-    else:
-        current_streak = 1
 
-    current_vip = max(1, int(user_data.get("daily_lvl") or 1))
-    bank = int(user_data.get("bank") or 0)
+        current_vip = max(1, int(user_data.get("daily_lvl") or 1))
+        bank = int(user_data.get("bank") or 0)
 
-    pending_bets_resp = (
-        supabase.table("Bets")
-        .select("amount")
-        .eq("app_uuid", app_uuid)
-        .eq("status", 0)
-        .execute()
-    )
-    pending_bets_rows = getattr(pending_bets_resp, "data", []) if pending_bets_resp else []
-    pending_bets_total = sum(int(b.get("amount") or 0) for b in pending_bets_rows)
+        pending_bets_resp = (
+            supabase.table("Bets")
+            .select("amount")
+            .eq("app_uuid", app_uuid)
+            .eq("status", 0)
+            .execute()
+        )
+        pending_bets_rows = getattr(pending_bets_resp, "data", []) if pending_bets_resp else []
+        pending_bets_total = sum(int(b.get("amount") or 0) for b in pending_bets_rows)
 
-    calc = calculate_daily_base_and_interest(current_vip, current_streak, bank, pending_bets_total)
-    base_amount = calc["daily_base"]
-    interest = calc["interest"]
-    k_factor = calc["counter_cyclical_factor"]
+        calc = calculate_daily_base_and_interest(current_vip, current_streak, bank, pending_bets_total)
+        base_amount = calc["daily_base"]
+        interest = calc["interest"]
+        k_factor = calc["counter_cyclical_factor"]
 
-    raw_talents = user_data.get("rng_talents") or DEFAULT_TALENTS
-    talents = {k: float(raw_talents.get(k, DEFAULT_TALENTS[k])) for k in DEFAULT_TALENTS}
+        raw_talents = user_data.get("rng_talents") or DEFAULT_TALENTS
+        talents = {k: float(raw_talents.get(k, DEFAULT_TALENTS[k])) for k in DEFAULT_TALENTS}
 
-    multiplier = 1.0
-    final_choice = "normal"
+        multiplier = 1.0
+        final_choice = "normal"
 
-    for attempt in range(4):
-        if attempt == 3:
-            talents["jackpot"] = round(talents["jackpot"] + talents["redraw"], 2)
-            talents["redraw"] = 0.0
+        for attempt in range(4):
+            if attempt == 3:
+                talents["jackpot"] = round(talents["jackpot"] + talents["redraw"], 2)
+                talents["redraw"] = 0.0
 
-        keys = list(talents.keys())
-        weights = list(talents.values())
-        choice = random.choices(keys, weights=weights, k=1)[0]
+            keys = list(talents.keys())
+            weights = list(talents.values())
+            choice = random.choices(keys, weights=weights, k=1)[0]
 
-        if choice != "redraw":
-            final_choice = choice
-            if choice == "normal":
-                multiplier = random.uniform(0.9, 1.1)
-            elif choice == "lucky":
-                multiplier = random.uniform(1.5, 2.0)
-            elif choice == "unlucky":
-                multiplier = random.uniform(0.4, 0.7)
-            elif choice == "jackpot":
-                multiplier = 20.0
-            break
+            if choice != "redraw":
+                final_choice = choice
+                if choice == "normal":
+                    multiplier = random.uniform(0.9, 1.1)
+                elif choice == "lucky":
+                    multiplier = random.uniform(1.5, 2.0)
+                elif choice == "unlucky":
+                    multiplier = random.uniform(0.4, 0.7)
+                elif choice == "jackpot":
+                    multiplier = 20.0
+                break
 
-    daily_reward = int(base_amount * multiplier)
-    total_payout = daily_reward + interest
+        daily_reward = int(base_amount * multiplier)
+        total_payout = daily_reward + interest
 
-    ledger_res = record_transaction(
-        app_uuid=app_uuid,
-        tx_type="daily_claim",
-        amount=total_payout,
-        target_uuid="SYSTEM_MINT",
-    )
-    if not ledger_res["success"]:
-        raise HTTPException(status_code=500, detail="每日簽到入帳失敗。")
+        ledger_res = record_transaction(
+            app_uuid=app_uuid,
+            tx_type="daily_claim",
+            amount=total_payout,
+            target_uuid="SYSTEM_MINT",
+        )
+        if not ledger_res["success"]:
+            raise HTTPException(status_code=500, detail="每日簽到入帳失敗。")
 
-    supabase.table("Users").update({
-        "last_claim": today_str,
-        "current_streak": current_streak,
-    }).eq("app_uuid", app_uuid).execute()
+        upd_payload = {
+            "last_claim": today_str,
+            "current_streak": current_streak,
+        }
+        if p07_ignited_today:
+            upd_payload["active_buffs"] = active_buffs
+        supabase.table("Users").update(upd_payload).eq("app_uuid", app_uuid).execute()
 
-    is_admin_caller = (app_uuid == UAT_MOCK_UUID) or bool((user_data.get("active_buffs") or {}).get("is_admin"))
-    should_trickle = (current_vip >= 5) and not (is_production() and is_admin_caller)
-    if should_trickle:
-        background_tasks.add_task(trigger_trickle_down, app_uuid)
+        is_admin_caller = (app_uuid == UAT_MOCK_UUID) or bool((user_data.get("active_buffs") or {}).get("is_admin"))
+        should_trickle = (current_vip >= 5) and not (is_production() and is_admin_caller)
+        if should_trickle:
+            background_tasks.add_task(trigger_trickle_down, app_uuid)
 
-    return {
-        "message": "每日資金簽到成功",
-        "streak": current_streak,
-        "base_amount": base_amount,
-        "counter_cyclical_factor": k_factor,
-        "rng_result": final_choice,
-        "multiplier": round(multiplier, 2),
-        "daily_reward": daily_reward,
-        "interest_earned": interest,
-        "new_bank": ledger_res["new_bank"],
-        "trickle_down_triggered": should_trickle,
-    }
+        return {
+            "message": "每日資金簽到成功",
+            "streak": current_streak,
+            "base_amount": base_amount,
+            "counter_cyclical_factor": k_factor,
+            "rng_result": final_choice,
+            "multiplier": round(multiplier, 2),
+            "daily_reward": daily_reward,
+            "interest_earned": interest,
+            "new_bank": ledger_res["new_bank"],
+            "trickle_down_triggered": should_trickle,
+        }
 
 @router.post("/daily_supply")
 async def claim_daily_supply(
@@ -512,51 +526,52 @@ async def claim_daily_supply(
     app_uuid = user.id
     choice_mode = (req.reward_choice or "draw_prop").strip().lower()
 
-    user_resp = supabase.table("Users").select("*").eq("app_uuid", app_uuid).maybe_single().execute()
-    user_data = getattr(user_resp, "data", None) if user_resp else None
-    if not user_data:
-        raise HTTPException(status_code=404, detail="User not found")
+    async with get_entity_lock(app_uuid):
+        user_resp = supabase.table("Users").select("*").eq("app_uuid", app_uuid).maybe_single().execute()
+        user_data = getattr(user_resp, "data", None) if user_resp else None
+        if not user_data:
+            raise HTTPException(status_code=404, detail="User not found")
 
-    hkt_now = datetime.now(HKT)
-    today_str = hkt_now.strftime("%Y-%m-%d")
+        hkt_now = datetime.now(HKT)
+        today_str = hkt_now.strftime("%Y-%m-%d")
 
-    active_buffs = dict(user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
-    if active_buffs.get("last_supply_claim") == today_str:
-        raise HTTPException(status_code=400, detail="今日已領取過每日補給，請明日 00:00 HKT 後再來。")
+        active_buffs = dict(user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS)
+        if active_buffs.get("last_supply_claim") == today_str:
+            raise HTTPException(status_code=400, detail="今日已領取過每日補給，請明日 00:00 HKT 後再來。")
 
-    raw_inv = list(user_data.get("inventory") or [])
-    inventory = cleanup_expired_p10_items(app_uuid, raw_inv)
-    total_used_slots = get_user_occupied_slots_count(app_uuid, inventory, active_buffs)
+        raw_inv = list(user_data.get("inventory") or [])
+        inventory = cleanup_expired_p10_items(app_uuid, raw_inv)
+        total_used_slots = get_user_occupied_slots_count(app_uuid, inventory, active_buffs)
 
-    prop_points = int(user_data.get("prop_points") or 0)
-    current_streak = int(user_data.get("current_streak") or 0)
-    raw_prop_probs = user_data.get("prop_probabilities") or DEFAULT_PROP_PROBS
-    drawn_prop_display = None
+        prop_points = int(user_data.get("prop_points") or 0)
+        current_streak = int(user_data.get("current_streak") or 0)
+        raw_prop_probs = user_data.get("prop_probabilities") or DEFAULT_PROP_PROBS
+        drawn_prop_display = None
 
-    if choice_mode == "draw_prop":
-        if total_used_slots >= MAX_INVENTORY_SIZE:
-            raise HTTPException(
-                status_code=400,
-                detail="PROP BELT 已滿 (5/5)！請先使用現有道具騰出空間，或改領 +1 PP。",
-            )
-        new_item = roll_one_prop(raw_prop_probs)
-        inventory.append(new_item)
-        drawn_prop_display = format_inventory_for_client([new_item], current_streak)[0]
-        tier_label = "強效 GREATER" if new_item.get("tier") == "greater" else "弱效 WEAKER"
-        prop_reward_summary = f"獲得道具：{new_item['prop_code']} {drawn_prop_display['display_name']} ({tier_label})"
-    elif choice_mode == "prop_point":
-        prop_points += 1
-        prop_reward_summary = "每日補給完成：獲得 +1 PP"
-    else:
-        raise HTTPException(status_code=400, detail="無效的補給選項。")
+        if choice_mode == "draw_prop":
+            if total_used_slots >= MAX_INVENTORY_SIZE:
+                raise HTTPException(
+                    status_code=400,
+                    detail="PROP BELT 已滿 (5/5)！請先使用現有道具騰出空間，或改領 +1 PP。",
+                )
+            new_item = roll_one_prop(raw_prop_probs)
+            inventory.append(new_item)
+            drawn_prop_display = format_inventory_for_client([new_item], current_streak)[0]
+            tier_label = "強效 GREATER" if new_item.get("tier") == "greater" else "弱效 WEAKER"
+            prop_reward_summary = f"獲得道具：{new_item['prop_code']} {drawn_prop_display['display_name']} ({tier_label})"
+        elif choice_mode == "prop_point":
+            prop_points += 1
+            prop_reward_summary = "每日補給完成：獲得 +1 PP"
+        else:
+            raise HTTPException(status_code=400, detail="無效的補給選項。")
 
-    active_buffs["last_supply_claim"] = today_str
+        active_buffs["last_supply_claim"] = today_str
 
-    supabase.table("Users").update({
-        "inventory": inventory,
-        "prop_points": prop_points,
-        "active_buffs": active_buffs,
-    }).eq("app_uuid", app_uuid).execute()
+        supabase.table("Users").update({
+            "inventory": inventory,
+            "prop_points": prop_points,
+            "active_buffs": active_buffs,
+        }).eq("app_uuid", app_uuid).execute()
 
     return {
         "message": prop_reward_summary,

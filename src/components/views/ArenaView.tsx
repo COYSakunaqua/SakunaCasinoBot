@@ -103,22 +103,33 @@ export const ArenaView: React.FC = () => {
   const streakNum = user?.streak ?? 0;
   const bankAmount = user?.bank ?? 0;
   const mysteryCount = user?.daily_mystery_count ?? 0;
-  const isBloodMoon = Boolean(system?.is_blood_moon);
+  const isBloodMoon = Boolean(
+    system?.is_blood_moon &&
+      (!system.blood_moon_expires_at ||
+        new Date(system.blood_moon_expires_at).getTime() > nowMs)
+  );
 
-  // 計算核動力盲盒限額與動態售價
+  // 計算盲盒限額與動態售價
   const isMysteryUnlocked = vipNum >= 5;
   const maxMysteryQuota = isMysteryUnlocked ? Math.min(5, vipNum - 4) : 0;
   const remainingMysteryQuota = Math.max(0, maxMysteryQuota - mysteryCount);
   const mysteryRollCost = (streakNum >= 7 ? 10000 : 5000) * vipNum;
 
+  const nowSec = Math.floor(nowMs / 1000);
+  const openMatches = useMemo(() => {
+    return (matches || []).filter(
+      (m) => m.commence_time === undefined || m.commence_time === null || m.commence_time > nowSec
+    );
+  }, [matches, nowSec]);
+
   // 動態提取當日所有待開賽事中出現的聯賽/盃賽清單
   const availableLeagues = useMemo(() => {
     const set = new Set<string>();
-    (matches || []).forEach((m) => {
+    openMatches.forEach((m) => {
       if (m.league) set.add(m.league);
     });
     return Array.from(set);
-  }, [matches]);
+  }, [openMatches]);
 
   // 找出玩家目前未結算注單中已押注過的賽事方向 (防套利前端鎖定提示) 與盲盒鎖定場次
   const lockedChoiceByEvent = useMemo(() => {
@@ -143,17 +154,17 @@ export const ArenaView: React.FC = () => {
 
   // 根據頂部篩選器過濾球賽列表
   const filteredMatches = useMemo(() => {
-    if (activeFilter === 'ALL') return matches || [];
-    return (matches || []).filter((m) => (m.league || 'MATCH') === activeFilter);
-  }, [matches, activeFilter]);
+    if (activeFilter === 'ALL') return openMatches;
+    return openMatches.filter((m) => (m.league || 'MATCH') === activeFilter);
+  }, [openMatches, activeFilter]);
 
   // 計算當前展開下注抽屜的鎖定賠率、預計總派彩 (EST. INCOME) 與預計淨利 (EST. NET)
   const betPreview = useMemo(() => {
     if (selectedMatchId === null || !selectedChoice) return null;
-    const match = matches.find((m) => m.event_id === selectedMatchId);
+    const match = openMatches.find((m) => m.event_id === selectedMatchId);
     if (!match) return null;
 
-    const cleanAmt = parseInt(betAmountStr.replace(/[^0-9]/g, ''), 10) || 0;
+    const cleanAmt = parseInt(betAmountStr.split('.')[0].replace(/\D/g, ''), 10) || 0;
     const inLineupWindow = isMatchInLineupWindow(match, nowMs);
     const { activeOdds: displayOdds } = getDisplayOddsForChoice(
       match,
@@ -185,7 +196,7 @@ export const ArenaView: React.FC = () => {
       estIncome,
       estNet,
     };
-  }, [selectedMatchId, selectedChoice, betAmountStr, isAllIn, isBloodMoon, matches, nowMs]);
+  }, [selectedMatchId, selectedChoice, betAmountStr, isAllIn, isBloodMoon, openMatches, nowMs]);
 
   // 處理懸浮 5 格戰術腰帶資料
   const activeEffectSlots: PendingEffect[] = pendingEffects.filter((eff) => {
@@ -306,7 +317,7 @@ export const ArenaView: React.FC = () => {
                   : 'bg-white/5 border-white/10 text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              ALL ({matches.length})
+              ALL ({openMatches.length})
             </button>
 
             {availableLeagues.map((lg) => (
@@ -335,7 +346,7 @@ export const ArenaView: React.FC = () => {
                   : 'bg-white/5 border-white/15 text-amber-400/80 hover:text-amber-300'
               }`}
             >
-              📋 RECENT ({myBets.length})
+              📋 MY BETS ({myBets.length})
             </button>
           </div>
         </section>
@@ -347,7 +358,7 @@ export const ArenaView: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="w-1.5 h-1.5 bg-amber-400"></span>
                 <span className="text-[10px] uppercase tracking-[0.2em] text-zinc-300 font-semibold">
-                  RECENT BETS (LAST 10)
+                  MY BETS (LAST 3 DAYS)
                 </span>
               </div>
               <span className="text-[9px] text-zinc-500">PAID / INCOME / NET</span>
@@ -362,12 +373,14 @@ export const ArenaView: React.FC = () => {
                 {myBets.map((bet) => {
                   const isPending = bet.status === 'pending';
                   const isWon = bet.status === 'won';
+                  const isVoid = bet.status === 'void';
                   const paidAmt = bet.paid ?? bet.amount;
                   const incAmt = bet.income ?? bet.expected_payout;
                   const netAmt = bet.net ?? incAmt - paidAmt;
 
                   let borderAccent = 'border-l-amber-400 border-white/10 bg-zinc-950/80';
                   if (isWon) borderAccent = 'border-l-emerald-500 border-emerald-500/30 bg-emerald-950/15';
+                  if (isVoid) borderAccent = 'border-l-zinc-400 border-white/15 bg-zinc-900/60';
                   if (bet.status === 'lost') borderAccent = 'border-l-rose-500 border-rose-500/30 bg-rose-950/15';
 
                   return (
@@ -391,10 +404,12 @@ export const ArenaView: React.FC = () => {
                               ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                               : isWon
                               ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                              : isVoid
+                              ? 'bg-zinc-500/20 border-zinc-400/50 text-zinc-200'
                               : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
                           }`}
                         >
-                          {isPending ? '⏳ PENDING' : isWon ? '✔ WON' : '✖ LOST'}
+                          {isPending ? '⏳ PENDING' : isWon ? '✔ WON' : isVoid ? '⊘ VOID' : '✖ LOST'}
                         </span>
                       </div>
 
@@ -626,12 +641,19 @@ export const ArenaView: React.FC = () => {
                           <div className="bg-zinc-900 border border-white/20 px-3 py-2 flex items-center justify-between">
                             <span className="text-zinc-500 text-xs">$</span>
                             <input
-                              type="number"
+                              type="text"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
                               enterKeyHint="done"
                               value={betAmountStr}
                               onChange={(e) => {
+                                const digits = e.target.value
+                                  .split('.')[0]
+                                  .replace(/\D/g, '')
+                                  .replace(/^0+/, '')
+                                  .slice(0, 12);
                                 setIsAllIn(false);
-                                setBetAmountStr(e.target.value);
+                                setBetAmountStr(digits);
                               }}
                               placeholder="Enter stake..."
                               className="w-full bg-transparent text-right text-xs text-zinc-100 font-bold focus:outline-none"
@@ -923,7 +945,7 @@ export const ArenaView: React.FC = () => {
                 className="w-full bg-zinc-900 border border-white/20 text-xs text-zinc-100 p-1.5"
               >
                 <option value="">-- SELECT MATCH (1.5X BOOST) --</option>
-                {matches
+                {openMatches
                   .filter((m) => !m.is_p08_boosted)
                   .map((m) => (
                     <option key={m.event_id} value={String(m.event_id)}>
@@ -973,7 +995,7 @@ export const ArenaView: React.FC = () => {
             ) : (
               spyResultModal.target_active_bets.map((b: any) => (
                 <div key={b.bet_id} className="flex justify-between items-center gap-2 bg-black/60 p-1.5 border border-white/10">
-                  <span className="truncate">{b.event_title || `EVENT #${b.event_id}`} | PICK: {b.choice}</span>
+                  <span className="truncate">{b.event_title || `EVENT #${b.event_id}`} | PICK: {getChoiceLabel(b.event_title, b.choice)}</span>
                   <span className="text-emerald-400 shrink-0">${Number(b.amount).toLocaleString()} @ {b.locked_odds}x</span>
                 </div>
               ))

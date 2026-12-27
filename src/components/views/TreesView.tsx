@@ -5,6 +5,7 @@ import React, { useState, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PropItem, PendingEffect } from '@/types/casino';
+import { getChoiceLabel } from '@/utils/matchLabels';
 
 export const TreesView: React.FC = () => {
   const {
@@ -654,7 +655,7 @@ export const TreesView: React.FC = () => {
                   className="flex justify-between items-center gap-2 bg-black/60 p-1.5 border border-white/10"
                 >
                   <span className="truncate">
-                    {b.event_title || `EVENT #${b.event_id}`} | PICK: {b.choice}
+                    {b.event_title || `EVENT #${b.event_id}`} | PICK: {getChoiceLabel(b.event_title, b.choice)}
                   </span>
                   <span className="text-emerald-400 shrink-0">
                     ${Number(b.amount).toLocaleString()} @ {b.locked_odds}x
