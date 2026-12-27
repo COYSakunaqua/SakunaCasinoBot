@@ -1213,7 +1213,12 @@ async def run_diagnostics() -> dict:
     # 2. API-Football 金鑰與每日配額檢查 (0-cost /status 端點)
     api_football_key = (os.getenv("API_FOOTBALL_KEY", "") or API_FOOTBALL_KEY).strip()
     if not api_football_key:
-        api_football_status = {"ok": False, "configured": False, "error": "API_FOOTBALL_KEY not configured"}
+        api_football_status = {
+            "ok": True,
+            "configured": False,
+            "status": "disabled",
+            "note": "API_FOOTBALL_KEY not set; using The Odds API as primary settlement oracle.",
+        }
     else:
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:

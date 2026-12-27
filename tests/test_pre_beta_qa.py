@@ -638,6 +638,47 @@ class TestDiagnosticsAndAlerting(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["api_football"]["requests_current"], 12)
         self.assertEqual(body["odds_api"]["requests_remaining"], "480")
 
+    def test_diagnostics_ok_when_api_football_disabled(self):
+        client = TestClient(app)
+        fake_sb = FakeSupabase({
+            "System_State": [{"id": 1, "fever_count": 1, "blood_moon_expires_at": None}],
+        })
+        env_no_fb = {
+            "ENV": "production",
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_KEY": "valid-supabase-key",
+            "UAT_MASTER_PIN": "4321",
+            "CRON_SECRET": internal.CRON_SECRET,
+            "ODDS_API_KEY": "valid-odds",
+        }
+
+        async def mock_get(url, headers=None, params=None):
+            if "the-odds-api.com/v4/sports" in url:
+                return _FakeHttpResponse(
+                    200,
+                    [{"key": "soccer_epl"}],
+                    headers={"x-requests-remaining": "302", "x-requests-used": "198"},
+                )
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        mock_client = AsyncMock()
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.get.side_effect = mock_get
+
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], \
+             patch.dict(os.environ, env_no_fb, clear=True), \
+             patch.object(internal, "API_FOOTBALL_KEY", ""), \
+             patch("backend.routers.internal.httpx.AsyncClient", return_value=mock_client):
+            resp = client.get("/api/internal/diagnostics", headers={"x-cron-secret": internal.CRON_SECRET})
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertTrue(body["api_football"]["ok"])
+        self.assertFalse(body["api_football"]["configured"])
+        self.assertEqual(body["api_football"]["status"], "disabled")
+
     async def test_daily_settlement_alert_webhook_behavior(self):
         # 1. Clean run -> no alert
         clean_summary = {
