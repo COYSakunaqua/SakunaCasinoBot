@@ -42,10 +42,10 @@
   * 說明：當玩家達成條件解鎖新功能時（例如升至 VIP 5 解鎖核動力盲盒 `mystery_box`），主動向玩家展示新功能介紹與操作說明。
 * **[ ] 延伸文案校對與修正 (`👤`)**
   * 說明：待主畫面 UI 文案完成後再處理以下區塊：
-    * 道具名稱與效果說明（`backend/routers/props.py`、`TacticalManualModal.tsx`）
-    * `[?]` 說明書內文（`TacticalManualModal.tsx`）
-    * Toast 與後端錯誤／成功提示訊息（`useStore.ts`、`backend/routers/*.py`）
-    * Admin 面板（`src/app/page.tsx`）
+    * [x] 道具名稱與效果說明（`backend/routers/props.py`、`TacticalManualModal.tsx`）
+    * [x] `[?]` 說明書內文（`TacticalManualModal.tsx`）
+    * [ ] Toast 與後端錯誤／成功提示訊息（`useStore.ts` 已優化核心提示；`backend/routers/*.py` 待後續補齊）
+    * [ ] Admin 面板（`src/app/page.tsx`）
 
 ---
 

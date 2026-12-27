@@ -389,7 +389,7 @@ export const useStore = create<CasinoStore>((set, get) => {
         });
         await get().fetchAllData();
         showToast(
-          `開戶成功！歡迎 [${res.data.username}] (VIP ${res.data.new_vip})`,
+          `註冊成功！歡迎 ${res.data.username} (VIP ${res.data.new_vip})`,
           'success'
         );
         return res.data;
@@ -443,7 +443,7 @@ export const useStore = create<CasinoStore>((set, get) => {
       try {
         const res = await api.post('/economy/daily_supply', { reward_choice: rewardChoice });
         await get().fetchAllData();
-        showToast(res.data.message || '戰術補給領取成功！', 'success');
+        showToast(res.data.message || '每日補給領取成功！', 'success');
         return res.data;
       } catch (err: any) {
         showToast(extractErr(err), 'error');
@@ -464,7 +464,7 @@ export const useStore = create<CasinoStore>((set, get) => {
       try {
         const res = await api.post('/economy/upgrade');
         await get().fetchAllData();
-        showToast(`躍遷成功！晉升至 VIP ${res.data.new_vip} (+1 TP & +1 PP)`, 'success');
+        showToast(`升級成功！晉升至 VIP ${res.data.new_vip} (+1 TP & +1 PP)`, 'success');
         return res.data;
       } catch (err: any) {
         set({ user: prevUser });
@@ -489,7 +489,10 @@ export const useStore = create<CasinoStore>((set, get) => {
             },
           });
         }
-        showToast(`天賦調整完成 (${targetStat} - ${route})`, 'success');
+        showToast(
+          `天賦調整完成 (${targetStat.toUpperCase()} ${route === 'aggressive' ? '+1.5%' : '-2.0%'})`,
+          'success'
+        );
       } catch (err: any) {
         showToast(extractErr(err), 'error');
       }
