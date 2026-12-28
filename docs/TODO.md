@@ -53,6 +53,8 @@
 
 ### Beta → 正式版 (V1.0) 可行升級
 
+* **[ ] 改用 Discord（+ Google）OAuth 一鍵登入，並評估整合 Passkey（Face ID / 指紋） (`🤖`)**
+  * 說明：透過 Supabase Auth 內建 Discord / Google Provider 登入作為跨裝置備援，並評估以 WebAuthn Passkey 提供 0.5 秒生物辨識重登；徹底根治「註冊時 PIN 重複檢查暴露他人 PIN」問題，同時免打字、免記密碼、突破 1 萬人上限。
 * **[x] 賽事卡片開賽倒數計時 (`🤖`)**
   * 說明：已於 `ArenaView.tsx` 實裝 HKT 開賽時間與即時倒數（含 `Starting XI` 倒數）。
 * **[ ] `MY BETS` 顯示完賽比數（如 `2 - 1`） (`🤖`)**
@@ -70,8 +72,8 @@
 
 ### 若未來公開發佈（Public Launch）前必補
 
-* **[ ] 正式帳號系統：Discord / Google OAuth 一鍵登入 + 登入速率限制 (`🤖`)**
-  * 說明：取代 4 位數 PIN 突破 1 萬人上限，並設計防小號刷涓滴補助機制。
+* **[ ] 登入速率限制與防小號機制 (`🤖`)**
+  * 說明：對公開流量加上 IP Rate Limit，並設計防小號刷涓滴補助與週榜的驗證機制。
 * **[ ] 錯誤監控（Sentry 免費方案）與自動每日資料庫快照備份 (`🤖`)**
   * 說明：主動捕捉前後端異常，並透過 GitHub Actions 定期備份 Supabase。
 * **[ ] 常駐不休眠主機升級 + PWA Web Push 通知 (`👤` + `🤖`)**
