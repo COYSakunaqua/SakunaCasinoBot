@@ -36,6 +36,14 @@
 
 * **[x] App 內新增 Discord 快速入口按鈕 (`🤖` + `👤` 提供邀請連結)**
   * 說明：已新增 [DiscordInviteButton.tsx](file:///c:/Users/okop6/SakunaBot/src/components/DiscordInviteButton.tsx) 並掛載於登入頁下方與頂部 Header（連結：`https://discord.gg/fzpHdvTNnm`，亦支援 `NEXT_PUBLIC_DISCORD_INVITE_URL` 覆寫）。
+* **[ ] 修正血月手動輸入全額未觸發 All-in 暴擊問題 (`🤖`)**
+  * 說明：於 `ArenaView.tsx` 中，當玩家手動輸入金額等於全額存款（`bankAmount`）時，未自動將 `isAllIn` 設為 `true`（目前僅點擊快捷列 `🔥 ALL-IN` 按鈕才會觸發血月 2.2 倍淨利暴擊）；應同步判斷輸入金額是否等於全額存款（或於後端/前端統一判定）。
+* **[ ] 修正 `P08` 隨機抽中已下注／盲盒鎖定場次導致道具浪費問題 (`🤖`)**
+  * 說明：調整 `backend/routers/props.py` 中 Weaker `P08`（並評估 Greater `P08`）的篩選邏輯，排除玩家已有未結算注單（特別是盲盒鎖定無法再加注）的場次，避免稀有道具浪費。
+* **[ ] 優化 `MY BETS` 同場多次加注顯示體驗（合併或分組顯示） (`🤖`)**
+  * 說明：目前對同一場賽事分次加注（例如下注後開 `P08` 再補注）會在 `MY BETS` 列出多筆獨立注單（2 筆、3 筆…），介面雜亂；後續應改為依同場賽事合併／收合顯示（呈現總投入、加權平均賠率或可展開檢視各筆明細）。
+* **[ ] 修正跨裝置操作後前端餘額與注單未自動同步問題 (`🤖`)**
+  * 說明：當玩家於另一裝置（例如手機）下注後，原裝置（電腦）畫面仍停留在舊餘額，且下注失敗時 `useStore.ts` 僅回滾為過期的 `prevUser`；後續應加上分頁切回前景（`visibilitychange` / `focus`）自動呼叫 `fetchAllData()`，並於扣款／下注 API 失敗時同步重拉最新狀態。
 * **[ ] 實作 Supabase Realtime 即時全域跑馬燈 (`🤖`)**
   * 說明：串接 Supabase Realtime，於前端即時推播血月觸發、週冠誕生與大獎通知。
 * **[ ] 新功能解鎖時向玩家介紹引導 (Feature Unlock Onboarding) (`👤`)**

@@ -417,18 +417,18 @@ export const ArenaView: React.FC = () => {
                       key={bet.id}
                       className={`border border-l-2 ${borderAccent} p-3 space-y-2`}
                     >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 truncate">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start flex-wrap gap-x-1.5 gap-y-0.5 min-w-0 flex-1">
                           {bet.is_mystery_box && (
                             <span className="text-amber-400 font-bold text-[10px]">🎁 BOX</span>
                           )}
                           <span className="text-[10px] text-zinc-400">[{bet.league || 'MATCH'}]</span>
-                          <span className="text-[11px] font-bold text-zinc-100 truncate">
+                          <span className="text-[11px] font-bold text-zinc-100 leading-snug break-words">
                             {bet.event_title || `Event #${bet.event_id}`}
                           </span>
                         </div>
                         <span
-                          className={`px-1.5 py-0.5 text-[9px] font-bold uppercase border ${
+                          className={`shrink-0 px-1.5 py-0.5 text-[9px] font-bold uppercase border ${
                             isPending
                               ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                               : isWon
@@ -543,12 +543,12 @@ export const ArenaView: React.FC = () => {
                     }`}
                   >
                     {/* Card Header */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 truncate">
-                        <span className="text-[9px] px-1.5 py-0.5 bg-white/5 border border-white/10 text-emerald-400">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                        <span className="shrink-0 text-[9px] px-1.5 py-0.5 bg-white/5 border border-white/10 text-emerald-400">
                           {match.league || 'MATCH'}
                         </span>
-                        <span className="text-[11px] font-bold text-zinc-100 tracking-wider truncate">
+                        <span className="text-[11px] font-bold text-zinc-100 tracking-wider leading-snug break-words">
                           {match.clean_title || match.title}
                         </span>
                       </div>
@@ -564,7 +564,7 @@ export const ArenaView: React.FC = () => {
                           </span>
                         ) : !isBoosted && lockedSide ? (
                           <span
-                            className="text-[9px] text-emerald-400 max-w-[140px] truncate inline-block align-bottom"
+                            className="text-[9px] text-emerald-400 text-right leading-tight max-w-[130px] break-words"
                             title={`PICKED: ${getChoiceLabel(matchTitle, lockedSide)}`}
                           >
                             PICKED: {getChoiceLabel(matchTitle, lockedSide)}
@@ -620,7 +620,7 @@ export const ArenaView: React.FC = () => {
                             type="button"
                             disabled={isBlocked}
                             onClick={() => handleSelectOption(opt.code)}
-                            className={`p-2 text-center transition-colors relative border ${
+                            className={`p-2 text-center transition-colors relative border flex flex-col items-center justify-between ${
                               isBlocked
                                 ? 'bg-zinc-950/50 border-white/5 opacity-35 cursor-not-allowed'
                                 : isPicked
@@ -633,29 +633,31 @@ export const ArenaView: React.FC = () => {
                             )}
                             <div
                               title={opt.label}
-                              className={`text-[9px] uppercase tracking-wider truncate ${
+                              className={`text-[9px] uppercase tracking-wide leading-tight break-words w-full ${
                                 isPicked ? 'text-emerald-300 font-bold' : 'text-zinc-400'
                               }`}
                             >
                               {opt.label}
                             </div>
-                            {hasLineupDiscount && (
-                              <div className="text-[9px] text-zinc-500 line-through leading-none mt-1">
-                                {normalOdds.toFixed(2)}x
+                            <div className="mt-1">
+                              {hasLineupDiscount && (
+                                <div className="text-[9px] text-zinc-500 line-through leading-none">
+                                  {normalOdds.toFixed(2)}x
+                                </div>
+                              )}
+                              <div
+                                className={`text-sm font-bold mt-0.5 ${
+                                  isPicked
+                                    ? 'text-emerald-400'
+                                    : isBoosted
+                                    ? 'text-amber-400'
+                                    : hasLineupDiscount
+                                    ? 'text-orange-300'
+                                    : 'text-zinc-100'
+                                }`}
+                              >
+                                {activeOdds.toFixed(2)}x
                               </div>
-                            )}
-                            <div
-                              className={`text-sm font-bold mt-0.5 ${
-                                isPicked
-                                  ? 'text-emerald-400'
-                                  : isBoosted
-                                  ? 'text-amber-400'
-                                  : hasLineupDiscount
-                                  ? 'text-orange-300'
-                                  : 'text-zinc-100'
-                              }`}
-                            >
-                              {activeOdds.toFixed(2)}x
                             </div>
                           </button>
                         );
@@ -668,8 +670,8 @@ export const ArenaView: React.FC = () => {
                         onSubmit={(e) => e.preventDefault()}
                         className="bg-zinc-950/90 border border-white/15 p-3 space-y-2.5 mt-2"
                       >
-                        <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
-                          <span className="truncate">
+                        <div className="flex items-start justify-between gap-2 text-[10px] text-zinc-400">
+                          <span className="min-w-0 break-words leading-snug">
                             BET ON {getChoiceLabel(matchTitle, selectedChoice)} @{' '}
                             <strong className="text-emerald-400">
                               {betPreview.effectiveOdds.toFixed(2)}x
