@@ -31,6 +31,35 @@ function isMatchInLineupWindow(match: MatchEvent, nowMs: number): boolean {
   return Boolean(match.is_lineup_window);
 }
 
+function formatKickoffCountdown(
+  commenceTime: number | undefined | null,
+  nowSec: number
+): string | null {
+  if (commenceTime === undefined || commenceTime === null) return null;
+  const diff = Math.floor(commenceTime - nowSec);
+  if (diff <= 0) return null;
+  const days = Math.floor(diff / 86400);
+  const hrs = Math.floor((diff % 86400) / 3600);
+  const mins = Math.floor((diff % 3600) / 60);
+  const secs = diff % 60;
+  if (days > 0) return `${days}d ${hrs}h`;
+  if (hrs > 0) return `${hrs}h ${String(mins).padStart(2, '0')}m`;
+  return `${mins}m ${String(secs).padStart(2, '0')}s`;
+}
+
+function formatKickoffTimeHkt(commenceTime: number | undefined | null): string | null {
+  if (commenceTime === undefined || commenceTime === null) return null;
+  const d = new Date(commenceTime * 1000);
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Hong_Kong',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
 function getDisplayOddsForChoice(
   match: MatchEvent,
   choice: 'A' | 'B' | 'C',
@@ -485,6 +514,8 @@ export const ArenaView: React.FC = () => {
                 const matchTitle = match.clean_title || match.title;
                 const isBoosted = Boolean(match.is_p08_boosted);
                 const inLineupWindow = isMatchInLineupWindow(match, nowMs);
+                const kickoffCountdown = formatKickoffCountdown(match.commence_time, nowSec);
+                const kickoffHkt = formatKickoffTimeHkt(match.commence_time);
                 const isThisMatchSelected = selectedMatchId === match.event_id;
                 const lockedSide = lockedChoiceByEvent[String(match.event_id)];
                 const isMysteryLocked = mysteryLockedEvents.has(String(match.event_id));
@@ -542,11 +573,24 @@ export const ArenaView: React.FC = () => {
                       </div>
                     </div>
 
-                    {inLineupWindow && (
+                    {inLineupWindow ? (
                       <div className="flex items-center justify-between gap-2 px-2 py-1 bg-orange-500/10 border border-orange-500/35 text-orange-300 text-[9px] font-semibold tracking-wide">
                         <span>📉 Starting XI・賠率已下調</span>
-                        <span className="text-orange-400/90 uppercase">STARTING XI (&lt;75m)</span>
+                        <span className="text-orange-400/90 uppercase">
+                          {kickoffCountdown ? `KICKOFF IN ${kickoffCountdown}` : 'STARTING XI (<75m)'}
+                        </span>
                       </div>
+                    ) : (
+                      (kickoffCountdown || kickoffHkt) && (
+                        <div className="flex items-center justify-between text-[9px] text-zinc-400">
+                          <span>🕒 {kickoffHkt} HKT</span>
+                          {kickoffCountdown && (
+                            <span className="text-emerald-400/90 font-semibold">
+                              KICKOFF IN {kickoffCountdown}
+                            </span>
+                          )}
+                        </div>
+                      )
                     )}
 
                     {/* 3-Way Odds Grid */}
