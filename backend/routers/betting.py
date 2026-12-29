@@ -208,12 +208,20 @@ async def get_my_bets(user = Depends(get_current_user)):
     event_ids = list({int(b["event_id"]) for b in raw_bets if b.get("event_id") is not None})
     ev_map = {}
     if event_ids:
-        ev_resp = (
-            supabase.table("Events")
-            .select("event_id, title, status, winning_choice, commence_time, created_at")
-            .in_("event_id", event_ids)
-            .execute()
-        )
+        try:
+            ev_resp = (
+                supabase.table("Events")
+                .select("event_id, title, status, winning_choice, final_score, commence_time, created_at")
+                .in_("event_id", event_ids)
+                .execute()
+            )
+        except Exception:
+            ev_resp = (
+                supabase.table("Events")
+                .select("event_id, title, status, winning_choice, commence_time, created_at")
+                .in_("event_id", event_ids)
+                .execute()
+            )
         for e in (getattr(ev_resp, "data", []) if ev_resp else []):
             ev_map[int(e["event_id"])] = e
 
@@ -309,6 +317,7 @@ async def get_my_bets(user = Depends(get_current_user)):
             "net": net_val,
             "is_mystery_box": bool(b.get("is_mystery_box", False)),
             "status": status_label,
+            "final_score": ev_info.get("final_score"),
         })
     return bets
 
@@ -384,6 +393,8 @@ async def place_bet(req: PlaceBetRequest, user = Depends(get_current_user)):
         if req.is_all_in and req.amount != current_bank:
             raise HTTPException(status_code=400, detail="All-in 標記必須一次押注全額存款。")
 
+        effective_is_all_in = req.is_all_in or (current_bank > 0 and req.amount == current_bank)
+
         active_buffs = user_data.get("active_buffs") or DEFAULT_ACTIVE_BUFFS
         boosted_matches = {int(x) for x in (active_buffs.get("boosted_matches") or [])}
         is_p08_boosted = target_event_id in boosted_matches
@@ -399,7 +410,7 @@ async def place_bet(req: PlaceBetRequest, user = Depends(get_current_user)):
         locked_odds = get_locked_odds(
             raw_odds,
             is_fever_time,
-            req.is_all_in,
+            effective_is_all_in,
             is_p08_boosted=is_p08_boosted,
             is_lineup_window=in_lineup_window,
         )
@@ -437,7 +448,7 @@ async def place_bet(req: PlaceBetRequest, user = Depends(get_current_user)):
             "expected_net": expected_net,
             "p08_boost_applied": bool(is_p08_boosted and not is_fever_time),
             "lineup_adjustment_applied": in_lineup_window,
-            "blood_moon_all_in_boost": bool(is_fever_time and req.is_all_in),
+            "blood_moon_all_in_boost": bool(is_fever_time and effective_is_all_in),
             "new_bank": ledger_res["new_bank"],
         }
 
@@ -447,7 +458,7 @@ async def mystery_box(user = Depends(get_current_user)):
     核動力盲盒端點：
     - VIP 1~4 禁購；VIP 5 限購 1 次... 最高每日 5 次
     - 售價：平時 $5,000 * VIP；連勝滿 7 天 $10,000 * VIP
-    - 基底賠率直接採用配方 A2 強弱拉伸賠率 (若抽中 P08 強化過的賽事且非血月，再自動疊加 x1.5)！
+    - 基底賠率直接採用配方 A2 強弱拉伸賠率（排除已下注與已套用 P08 強化之賽事，不可與 P08 併用）
     """
     await process_matured_vaults()
     app_uuid = user.id
@@ -514,11 +525,18 @@ async def mystery_box(user = Depends(get_current_user)):
             if b.get("event_id") is not None
         }
 
-        available_events = [e for e in open_events if int(e["event_id"]) not in bet_event_ids]
-        if not available_events:
+        unbet_events = [e for e in open_events if int(e["event_id"]) not in bet_event_ids]
+        if not unbet_events:
             raise HTTPException(
                 status_code=403,
                 detail="為防止對沖套利，你已經在所有待開賽事中下過注，暫時無空餘賽事可供盲盒狙擊。",
+            )
+
+        available_events = [e for e in unbet_events if int(e["event_id"]) not in boosted_matches]
+        if not available_events:
+            raise HTTPException(
+                status_code=403,
+                detail="剩餘未下注的待開賽事皆已套用 P08 強化（盲盒不可與 P08 併用），暫無可用賽事可供抽取。",
             )
 
         event = random.choice(available_events)
@@ -527,8 +545,8 @@ async def mystery_box(user = Depends(get_current_user)):
         raw_odds = event["odds_a"] if choice == "A" else event["odds_b"] if choice == "B" else event["odds_c"]
 
         is_fever_time = is_blood_moon_active()
-        is_p08_boosted = (chosen_eid in boosted_matches) and (not is_fever_time)
-        base_odds = get_standard_odds(raw_odds, is_p08_boosted=is_p08_boosted)
+        is_p08_boosted = False
+        base_odds = get_standard_odds(raw_odds, is_p08_boosted=False)
 
         r = random.random()
         if is_fever_time:

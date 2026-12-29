@@ -58,8 +58,8 @@ const STATIC_PROPS_CODEX = [
     code: 'P08',
     name: '1.5x Odds Boost (賠率 1.5x)',
     bounds: '3% ~ 11% (Base 6%)',
-    wkr: '隨機單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月期間禁用)',
-    grt: '自選單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月期間禁用)',
+    wkr: '隨機單場未強化賽事之全選項總賠率 x1.5 (不可與盲盒併用，血月期間禁用)',
+    grt: '自選單場未強化賽事之全選項總賠率 x1.5 (不可與盲盒併用，血月期間禁用)',
   },
   {
     code: 'P09',
@@ -214,7 +214,7 @@ export const TacticalManualModal: React.FC = () => {
                 • VIP 5 起解鎖，每日限開 <code>min(5, VIP − 4)</code> 次（07:00 HKT 重置），單次費用 <strong><code>$5,000 × VIP</code></strong>（連勝滿 7 天為 <strong><code>$10,000 × VIP</code></strong>）。
               </p>
               <p className="text-zinc-400">
-                • 隨機狙擊一場未下注賽事並賦予 <strong>1.5x ~ 5.0x</strong> 賠率（BLOOD MOON 保底 <strong>3.0x ~ 7.0x</strong>），可與 P08 的 1.5x 疊加。
+                • 隨機狙擊一場未下注且未套用 P08 之賽事並賦予 <strong>1.5x ~ 5.0x</strong> 賠率（BLOOD MOON 保底 <strong>3.0x ~ 7.0x</strong>）；不可與 P08 併用。
               </p>
             </div>
           )}

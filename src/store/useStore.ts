@@ -81,7 +81,8 @@ interface CasinoStore {
   wakeBackend: () => void;
   logoutSession: () => void;
 
-  fetchAllData: () => Promise<boolean>;
+  fetchAllData: (opts?: { silent?: boolean }) => Promise<boolean>;
+  syncForegroundData: () => Promise<void>;
   bindAccount: (code: string, username: string, pin: string) => Promise<any>;
   loginWithPin: (pin: string) => Promise<any>;
   claimDaily: () => Promise<any>;
@@ -110,6 +111,9 @@ interface CasinoStore {
 export const useStore = create<CasinoStore>((set, get) => {
   let inFlightCount = 0;
   let slowTimer: ReturnType<typeof setTimeout> | null = null;
+  let fetchAllPromise: Promise<boolean> | null = null;
+  let lastFetchCompletedAt = 0;
+  const FOREGROUND_SYNC_COOLDOWN_MS = 5000;
 
   const scheduleSlowHint = () => {
     if (slowTimer) return;
@@ -312,6 +316,7 @@ export const useStore = create<CasinoStore>((set, get) => {
       if (typeof window !== 'undefined') {
         localStorage.removeItem(LS_TOKEN_KEY);
       }
+      lastFetchCompletedAt = 0;
       set({
         token: null,
         isAuthenticated: false,
@@ -322,56 +327,73 @@ export const useStore = create<CasinoStore>((set, get) => {
       showToast('已登出帳號。', 'info');
     },
 
-    fetchAllData: async () => {
+    fetchAllData: async (opts?: { silent?: boolean }) => {
       if (!get().token) return false;
-      set({ isLoading: true });
-      try {
-        const [overviewRes, propsRes, matchesRes, betsRes] = await Promise.all([
-          api.get('/economy/overview'),
-          api.get('/props/status'),
-          api.get('/betting/matches'),
-          api.get('/betting/my_bets'),
-        ]);
+      if (fetchAllPromise) return fetchAllPromise;
 
-        const fetchedUser = overviewRes.data.user;
-        if (typeof window !== 'undefined' && fetchedUser?.username) {
-          localStorage.setItem(LS_USERNAME_KEY, fetchedUser.username);
-        }
+      fetchAllPromise = (async () => {
+        set({ isLoading: true });
+        try {
+          const [overviewRes, propsRes, matchesRes, betsRes] = await Promise.all([
+            api.get('/economy/overview'),
+            api.get('/props/status'),
+            api.get('/betting/matches'),
+            api.get('/betting/my_bets'),
+          ]);
 
-        set({
-          user: fetchedUser,
-          cachedCallsign: fetchedUser?.username || get().cachedCallsign,
-          leaderboard: overviewRes.data.leaderboard,
-          system: overviewRes.data.system,
-          inventory: propsRes.data.inventory || [],
-          propProbabilities: propsRes.data.probabilities || {},
-          propLimits: propsRes.data.prop_limits || {},
-          activeBuffs: propsRes.data.active_buffs || {
-            tax_free_until: null,
-            upgrade_discount_pct: 0,
-            boosted_matches: [],
-          },
-          pendingEffects: propsRes.data.pending_effects || [],
-          targetablePlayers: propsRes.data.targetable_players || [],
-          matches: matchesRes.data || [],
-          myBets: betsRes.data || [],
-          isAuthenticated: true,
-          currentView: get().currentView === 'AUTH' ? 'BANK' : get().currentView,
-        });
-        return true;
-      } catch (err: any) {
-        const status = err?.response?.status;
-        if (status === 401 || status === 403) {
-          if (typeof window !== 'undefined') {
-            localStorage.removeItem(LS_TOKEN_KEY);
+          const fetchedUser = overviewRes.data.user;
+          if (typeof window !== 'undefined' && fetchedUser?.username) {
+            localStorage.setItem(LS_USERNAME_KEY, fetchedUser.username);
           }
-          set({ token: null, isAuthenticated: false, currentView: 'AUTH' });
+
+          lastFetchCompletedAt = Date.now();
+          set({
+            user: fetchedUser,
+            cachedCallsign: fetchedUser?.username || get().cachedCallsign,
+            leaderboard: overviewRes.data.leaderboard,
+            system: overviewRes.data.system,
+            inventory: propsRes.data.inventory || [],
+            propProbabilities: propsRes.data.probabilities || {},
+            propLimits: propsRes.data.prop_limits || {},
+            activeBuffs: propsRes.data.active_buffs || {
+              tax_free_until: null,
+              upgrade_discount_pct: 0,
+              boosted_matches: [],
+            },
+            pendingEffects: propsRes.data.pending_effects || [],
+            targetablePlayers: propsRes.data.targetable_players || [],
+            matches: matchesRes.data || [],
+            myBets: betsRes.data || [],
+            isAuthenticated: true,
+            currentView: get().currentView === 'AUTH' ? 'BANK' : get().currentView,
+          });
+          return true;
+        } catch (err: any) {
+          const status = err?.response?.status;
+          if (status === 401 || status === 403) {
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem(LS_TOKEN_KEY);
+            }
+            lastFetchCompletedAt = 0;
+            set({ token: null, isAuthenticated: false, currentView: 'AUTH' });
+          }
+          if (!opts?.silent || status === 401 || status === 403) {
+            showToast(extractErr(err), 'error');
+          }
+          return false;
+        } finally {
+          fetchAllPromise = null;
+          set({ isLoading: false });
         }
-        showToast(extractErr(err), 'error');
-        return false;
-      } finally {
-        set({ isLoading: false });
-      }
+      })();
+
+      return fetchAllPromise;
+    },
+
+    syncForegroundData: async () => {
+      if (!get().token || !get().isAuthenticated || fetchAllPromise) return;
+      if (Date.now() - lastFetchCompletedAt < FOREGROUND_SYNC_COOLDOWN_MS) return;
+      await get().fetchAllData({ silent: true });
     },
 
     bindAccount: async (code: string, username: string, pin: string) => {
@@ -436,6 +458,7 @@ export const useStore = create<CasinoStore>((set, get) => {
         return res.data;
       } catch (err: any) {
         showToast(extractErr(err), 'error');
+        await get().fetchAllData({ silent: true });
         return null;
       }
     },
@@ -448,6 +471,7 @@ export const useStore = create<CasinoStore>((set, get) => {
         return res.data;
       } catch (err: any) {
         showToast(extractErr(err), 'error');
+        await get().fetchAllData({ silent: true });
         return null;
       }
     },
@@ -470,6 +494,7 @@ export const useStore = create<CasinoStore>((set, get) => {
       } catch (err: any) {
         set({ user: prevUser });
         showToast(extractErr(err), 'error');
+        await get().fetchAllData({ silent: true });
         return null;
       }
     },
@@ -515,6 +540,7 @@ export const useStore = create<CasinoStore>((set, get) => {
       } catch (err: any) {
         set({ user: prevUser });
         showToast(extractErr(err), 'error');
+        await get().fetchAllData({ silent: true });
       }
     },
 
@@ -529,6 +555,7 @@ export const useStore = create<CasinoStore>((set, get) => {
         return res.data;
       } catch (err: any) {
         showToast(extractErr(err), 'error');
+        await get().fetchAllData({ silent: true });
         return null;
       }
     },
@@ -591,6 +618,7 @@ export const useStore = create<CasinoStore>((set, get) => {
         return res.data;
       } catch (err: any) {
         showToast(extractErr(err), 'error');
+        await get().fetchAllData({ silent: true });
         return null;
       }
     },

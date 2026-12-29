@@ -267,7 +267,11 @@ def _is_user_tax_free(active_buffs: dict, now_utc: datetime, kickoff_ts: Optiona
     except Exception:
         return False
 
-async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
+async def settle_single_event_by_choice(
+    event_id: int,
+    win_choice: str,
+    final_score: Optional[str] = None,
+) -> int:
     """對單一賽事依據指定勝方 ('A'/'B'/'C') 執行完整結算（含 P01 吸血、富人稅、P09 免稅盾、血月退水）"""
     now_utc = datetime.now(timezone.utc)
     is_fever_time = is_blood_moon_active()
@@ -292,10 +296,23 @@ async def settle_single_event_by_choice(event_id: int, win_choice: str) -> int:
     )
     active_leeches = getattr(leeches_resp, "data", []) if leeches_resp else []
 
-    supabase.table("Events").update({
+    event_update: Dict[str, Any] = {
         "status": 2,
         "winning_choice": win_choice,
-    }).eq("event_id", event_id).execute()
+    }
+    if final_score is not None:
+        event_update["final_score"] = final_score
+    try:
+        supabase.table("Events").update(event_update).eq("event_id", event_id).execute()
+    except Exception as e:
+        if "final_score" in event_update:
+            print(f"⚠️ [Oracle Settler] Events.final_score 寫入失敗，降級略過比數欄位: {e}")
+            supabase.table("Events").update({
+                "status": 2,
+                "winning_choice": win_choice,
+            }).eq("event_id", event_id).execute()
+        else:
+            raise
 
     bets_resp = (
         supabase.table("Bets")
@@ -673,7 +690,10 @@ async def fetch_and_open_matches() -> int:
 
     return inserted_count
 
-async def resolve_match_winner(event: dict, api_football_fixtures: list) -> Optional[str]:
+async def resolve_match_outcome(
+    event: dict,
+    api_football_fixtures: list,
+) -> tuple[Optional[str], Optional[str]]:
     title = event.get("title", "")
     ev_ts = event.get("commence_time")
     for fix in api_football_fixtures:
@@ -691,13 +711,19 @@ async def resolve_match_winner(event: dict, api_football_fixtures: list) -> Opti
             ft_home = fulltime.get("home")
             ft_away = fulltime.get("away")
             if ft_home is not None and ft_away is not None:
+                score_str = f"{int(ft_home)} - {int(ft_away)}"
                 if ft_home > ft_away:
-                    return "A"
+                    return ("A", score_str)
                 elif ft_home == ft_away:
-                    return "B"
+                    return ("B", score_str)
                 else:
-                    return "C"
-    return None
+                    return ("C", score_str)
+    return (None, None)
+
+
+async def resolve_match_winner(event: dict, api_football_fixtures: list) -> Optional[str]:
+    win_choice, _ = await resolve_match_outcome(event, api_football_fixtures)
+    return win_choice
 
 async def fetch_api_football_finished_fixtures() -> list:
     if not API_FOOTBALL_KEY:
@@ -770,7 +796,7 @@ async def fetch_odds_api_completed_scores(sport_keys: set[str]) -> list[dict]:
 
     return completed_matches
 
-def _extract_scores_winner(match: dict) -> Optional[str]:
+def _extract_scores_outcome(match: dict) -> tuple[Optional[str], Optional[str]]:
     home_team = match.get("home_team") or ""
     away_team = match.get("away_team") or ""
     scores = match.get("scores") or []
@@ -788,22 +814,32 @@ def _extract_scores_winner(match: dict) -> Optional[str]:
     home_score = score_map.get(home_team)
     away_score = score_map.get(away_team)
     if home_score is None or away_score is None:
-        return None
+        return (None, None)
+    score_str = f"{home_score} - {away_score}"
     if home_score > away_score:
-        return "A"
+        return ("A", score_str)
     if home_score == away_score:
-        return "B"
-    return "C"
+        return ("B", score_str)
+    return ("C", score_str)
 
-def resolve_match_winner_from_odds_api(event: dict, odds_scores: list[dict]) -> Optional[str]:
-    """從 The Odds API completed scores 解析賽事勝方 ('A'/'B'/'C')。"""
+
+def _extract_scores_winner(match: dict) -> Optional[str]:
+    winner, _ = _extract_scores_outcome(match)
+    return winner
+
+
+def resolve_match_outcome_from_odds_api(
+    event: dict,
+    odds_scores: list[dict],
+) -> tuple[Optional[str], Optional[str]]:
+    """從 The Odds API completed scores 解析賽事勝方 ('A'/'B'/'C') 與完賽比數。"""
     creator_id = event.get("creator_id")
     if creator_id:
         for m in odds_scores:
             if m.get("id") == creator_id:
-                winner = _extract_scores_winner(m)
+                winner, score_str = _extract_scores_outcome(m)
                 if winner:
-                    return winner
+                    return (winner, score_str)
 
     title = event.get("title", "")
     ev_ts = event.get("commence_time")
@@ -813,10 +849,16 @@ def resolve_match_winner_from_odds_api(event: dict, odds_scores: list[dict]) -> 
             if abs(int(m_ts) - int(ev_ts)) > 36 * 3600:
                 continue
         if _teams_match(title, m.get("home_team", ""), m.get("away_team", "")):
-            winner = _extract_scores_winner(m)
+            winner, score_str = _extract_scores_outcome(m)
             if winner:
-                return winner
-    return None
+                return (winner, score_str)
+    return (None, None)
+
+
+def resolve_match_winner_from_odds_api(event: dict, odds_scores: list[dict]) -> Optional[str]:
+    """從 The Odds API completed scores 解析賽事勝方 ('A'/'B'/'C')。"""
+    winner, _ = resolve_match_outcome_from_odds_api(event, odds_scores)
+    return winner
 
 async def auto_settle_pending_events() -> dict:
     """自動結算所有已開賽超過 105 分鐘 (6300s) 的待結算賽事（API-Football 為主、The Odds API 為備援）。"""
@@ -846,11 +888,11 @@ async def auto_settle_pending_events() -> dict:
 
     for event in settle_candidates:
         event_id = int(event["event_id"])
-        win_choice = await resolve_match_winner(event, finished_fixtures)
+        win_choice, final_score = await resolve_match_outcome(event, finished_fixtures)
         if not win_choice:
             unresolved.append(event)
             continue
-        settled_bets = await settle_single_event_by_choice(event_id, win_choice)
+        settled_bets = await settle_single_event_by_choice(event_id, win_choice, final_score=final_score)
         settled_events_count += 1
         total_settled_bets += settled_bets
         await asyncio.sleep(0.1)
@@ -870,11 +912,11 @@ async def auto_settle_pending_events() -> dict:
         odds_scores = await fetch_odds_api_completed_scores(needed_sports)
         for event in unresolved:
             event_id = int(event["event_id"])
-            win_choice = resolve_match_winner_from_odds_api(event, odds_scores)
+            win_choice, final_score = resolve_match_outcome_from_odds_api(event, odds_scores)
             if not win_choice:
                 remaining_ids.append(event_id)
                 continue
-            settled_bets = await settle_single_event_by_choice(event_id, win_choice)
+            settled_bets = await settle_single_event_by_choice(event_id, win_choice, final_score=final_score)
             settled_events_count += 1
             total_settled_bets += settled_bets
             await asyncio.sleep(0.1)
@@ -1034,7 +1076,17 @@ async def _execute_revert_by_event_id(target_event_id: int) -> dict:
             reverted_count += 1
 
     supabase.table("Bets").update({"status": 0}).eq("event_id", target_event_id).execute()
-    supabase.table("Events").update({"status": 0, "winning_choice": None}).eq("event_id", target_event_id).execute()
+    try:
+        supabase.table("Events").update({
+            "status": 0,
+            "winning_choice": None,
+            "final_score": None,
+        }).eq("event_id", target_event_id).execute()
+    except Exception:
+        supabase.table("Events").update({
+            "status": 0,
+            "winning_choice": None,
+        }).eq("event_id", target_event_id).execute()
 
     return {
         "status": "reverted",

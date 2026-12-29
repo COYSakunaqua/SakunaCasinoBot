@@ -123,4 +123,5 @@ export interface ActiveBet {
   net: number;
   is_mystery_box: boolean;
   status: 'pending' | 'won' | 'lost' | 'void';
+  final_score?: string | null;
 }

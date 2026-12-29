@@ -294,6 +294,7 @@ class TestOracleChaosAndFallback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["unresolved_event_ids"], [])
         self.assertEqual(fake_sb.tables["Events"][0]["status"], 2)
         self.assertEqual(fake_sb.tables["Events"][0]["winning_choice"], "A")
+        self.assertEqual(fake_sb.tables["Events"][0]["final_score"], "2 - 1")
         self.assertEqual(fake_sb.tables["Bets"][0]["status"], 1)
         self.assertEqual(fake_sb.tables["Users"][0]["bank"], 7000)
 
@@ -352,6 +353,7 @@ class TestOracleChaosAndFallback(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(summary["odds_api_fallback_used"])
         self.assertEqual(summary["settled_events"], 1)
         self.assertEqual(fake_sb.tables["Events"][0]["winning_choice"], "B")
+        self.assertEqual(fake_sb.tables["Events"][0]["final_score"], "1 - 1")
 
     async def test_both_oracles_miss_returns_unresolved_and_triggers_alert(self):
         mock_summary = {
@@ -1081,6 +1083,224 @@ class TestLaunchBoundaryFixes(unittest.IsolatedAsyncioTestCase):
         tx_types = [t["tx_type"] for t in fake_sb.tables["Transactions"]]
         self.assertIn("blood_moon_burn", tx_types)
         self.assertIn("weekly_podium_reward", tx_types)
+
+    async def test_blood_moon_manual_full_bank_bet_triggers_all_in_crit(self):
+        future_ts = int(time.time()) + 7200
+        future_iso = (datetime.now(timezone.utc) + timedelta(hours=12)).isoformat()
+        fake_sb = FakeSupabase({
+            "Events": [
+                {
+                    "event_id": 701,
+                    "title": "[EPL] Arsenal vs Liverpool",
+                    "commence_time": future_ts,
+                    "odds_a": 2.50,
+                    "odds_b": 3.20,
+                    "odds_c": 2.90,
+                    "status": 0,
+                }
+            ],
+            "Bets": [],
+            "Users": [
+                {"app_uuid": "bm_full", "user_id": "bm_full", "bank": 1000, "daily_lvl": 1, "active_buffs": {}},
+                {"app_uuid": "bm_part", "user_id": "bm_part", "bank": 1000, "daily_lvl": 1, "active_buffs": {}},
+            ],
+            "Active_Effects": [],
+            "System_State": [{"id": 1, "fever_count": 2, "blood_moon_expires_at": future_iso}],
+            "Transactions": [],
+        })
+
+        base_odds = betting.get_standard_odds(2.50, is_p08_boosted=False, is_lineup_window=False)
+        crit_odds = round(1.0 + (base_odds - 1.0) * 2.20, 2)
+
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            # Manual full-bank bet (is_all_in=False) still triggers Blood Moon 2.2x All-in crit
+            res_full = await betting.place_bet(
+                betting.PlaceBetRequest(event_id=701, choice="A", amount=1000, is_all_in=False),
+                user=dependencies.UserContext("bm_full"),
+            )
+            self.assertTrue(res_full["blood_moon_all_in_boost"])
+            self.assertEqual(res_full["locked_odds"], crit_odds)
+
+            # Partial bet (amount < bank, is_all_in=False) uses standard odds
+            res_part = await betting.place_bet(
+                betting.PlaceBetRequest(event_id=701, choice="A", amount=500, is_all_in=False),
+                user=dependencies.UserContext("bm_part"),
+            )
+            self.assertFalse(res_part["blood_moon_all_in_boost"])
+            self.assertEqual(res_part["locked_odds"], base_odds)
+
+            # Explicit is_all_in=True with amount < remaining bank still raises 400
+            with self.assertRaises(HTTPException) as cm:
+                await betting.place_bet(
+                    betting.PlaceBetRequest(event_id=701, choice="A", amount=100, is_all_in=True),
+                    user=dependencies.UserContext("bm_part"),
+                )
+            self.assertEqual(cm.exception.status_code, 400)
+
+    async def test_p08_excludes_mystery_locked_and_allows_manual_bets(self):
+        future_ts = int(time.time()) + 7200
+        fake_sb = FakeSupabase({
+            "Events": [
+                {"event_id": 801, "title": "[EPL] Manual Bet Match", "commence_time": future_ts, "status": 0},
+                {"event_id": 802, "title": "[EPL] Mystery Locked Match", "commence_time": future_ts, "status": 0},
+            ],
+            "Bets": [
+                {"bet_id": 1, "event_id": 801, "app_uuid": "u_p08", "choice": "A", "amount": 200, "locked_odds": 2.0, "status": 0, "is_mystery_box": False},
+                {"bet_id": 2, "event_id": 802, "app_uuid": "u_p08", "choice": "B", "amount": 500, "locked_odds": 3.5, "status": 0, "is_mystery_box": True},
+            ],
+            "Users": [
+                {
+                    "app_uuid": "u_p08",
+                    "user_id": "u_p08",
+                    "username": "P08Tester",
+                    "bank": 5000,
+                    "daily_lvl": 5,
+                    "current_streak": 0,
+                    "inventory": [
+                        {"item_uid": "w1", "prop_code": "P08", "tier": "weaker", "charges": 1},
+                        {"item_uid": "w2", "prop_code": "P08", "tier": "weaker", "charges": 1},
+                        {"item_uid": "g1", "prop_code": "P08", "tier": "greater", "charges": 1},
+                    ],
+                    "active_buffs": dict(props.DEFAULT_ACTIVE_BUFFS),
+                    "prop_probabilities": dict(props.DEFAULT_PROP_PROBS),
+                }
+            ],
+            "Active_Effects": [],
+            "System_State": [{"id": 1, "fever_count": 1, "blood_moon_expires_at": None}],
+            "Transactions": [],
+        })
+
+        ctx = dependencies.UserContext("u_p08")
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            # Greater P08 targeting mystery-locked 802 -> 400 and item NOT consumed
+            with self.assertRaises(HTTPException) as cm_g_lock:
+                await props.use_prop_item(props.UsePropRequest(item_uid="g1", event_id=802), user=ctx)
+            self.assertEqual(cm_g_lock.exception.status_code, 400)
+            remaining_uids = [i["item_uid"] for i in fake_sb.tables["Users"][0]["inventory"]]
+            self.assertIn("g1", remaining_uids)
+
+            # Weaker P08 #1 must pick 801 (manual-bet match remains eligible; mystery-locked 802 is excluded)
+            r_w1 = await props.use_prop_item(props.UsePropRequest(item_uid="w1"), user=ctx)
+            self.assertEqual(r_w1["result"]["boosted_event_id"], "801")
+
+            # Weaker P08 #2 now only has mystery-locked 802 -> 400 and item NOT consumed
+            with self.assertRaises(HTTPException) as cm_w2:
+                await props.use_prop_item(props.UsePropRequest(item_uid="w2"), user=ctx)
+            self.assertEqual(cm_w2.exception.status_code, 400)
+            remaining_uids = [i["item_uid"] for i in fake_sb.tables["Users"][0]["inventory"]]
+            self.assertIn("w2", remaining_uids)
+
+            # Add manual-bet E803 and verify Greater P08 allows boosting it and consumes g1
+            fake_sb.tables["Events"].append({"event_id": 803, "title": "[EPL] Another Manual Bet", "commence_time": future_ts, "status": 0})
+            fake_sb.tables["Bets"].append({"bet_id": 3, "event_id": 803, "app_uuid": "u_p08", "choice": "C", "amount": 300, "locked_odds": 2.8, "status": 0, "is_mystery_box": False})
+            r_g1 = await props.use_prop_item(props.UsePropRequest(item_uid="g1", event_id=803), user=ctx)
+            self.assertEqual(r_g1["result"]["boosted_event_id"], "803")
+            boosted = fake_sb.tables["Users"][0]["active_buffs"]["boosted_matches"]
+            self.assertIn(801, boosted)
+            self.assertIn(803, boosted)
+            remaining_uids = [i["item_uid"] for i in fake_sb.tables["Users"][0]["inventory"]]
+            self.assertNotIn("g1", remaining_uids)
+            self.assertIn("w2", remaining_uids)
+
+    async def test_mystery_box_excludes_p08_boosted_matches(self):
+        future_ts = int(time.time()) + 7200
+        fake_sb = FakeSupabase({
+            "Events": [
+                {"event_id": 901, "title": "[EPL] Boosted Match", "commence_time": future_ts, "odds_a": 2.0, "odds_b": 3.2, "odds_c": 3.5, "status": 0},
+                {"event_id": 902, "title": "[EPL] Clean Match", "commence_time": future_ts, "odds_a": 2.2, "odds_b": 3.1, "odds_c": 3.3, "status": 0},
+            ],
+            "Bets": [],
+            "Users": [
+                {
+                    "app_uuid": "u_mb",
+                    "user_id": "u_mb",
+                    "bank": 100000,
+                    "daily_lvl": 5,
+                    "current_streak": 0,
+                    "daily_mystery_count": 0,
+                    "active_buffs": {**props.DEFAULT_ACTIVE_BUFFS, "boosted_matches": [901]},
+                }
+            ],
+            "Active_Effects": [],
+            "System_State": [{"id": 1, "fever_count": 1, "blood_moon_expires_at": None}],
+            "Transactions": [],
+        })
+
+        ctx = dependencies.UserContext("u_mb")
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6]:
+            # Must skip P08-boosted 901 and pick 902 with unboosted base_odds
+            res = await betting.mystery_box(user=ctx)
+            self.assertEqual(res["event_id"], "902")
+            self.assertFalse(res["p08_boost_applied"])
+            raw_choice_odds = {"A": 2.2, "B": 3.1, "C": 3.3}[res["choice"]]
+            expected_base = betting.get_standard_odds(raw_choice_odds, is_p08_boosted=False)
+            self.assertEqual(res["base_odds"], expected_base)
+            bank_after_first = fake_sb.tables["Users"][0]["bank"]
+
+            # Second attempt fails because only P08-boosted 901 remains unbet; bank untouched
+            fake_sb.tables["Users"][0]["daily_lvl"] = 6  # allow 2nd daily mystery box quota
+            with self.assertRaises(HTTPException) as cm:
+                await betting.mystery_box(user=ctx)
+            self.assertEqual(cm.exception.status_code, 403)
+            self.assertIn("P08", cm.exception.detail)
+            self.assertEqual(fake_sb.tables["Users"][0]["bank"], bank_after_first)
+
+    async def test_final_score_saved_on_settlement_exposed_in_my_bets_and_cleared_on_revert(self):
+        now_ts = int(time.time())
+        fake_sb = FakeSupabase({
+            "Events": [
+                {
+                    "event_id": 950,
+                    "title": "[EPL] Arsenal vs Wolves",
+                    "commence_time": now_ts - 7200,
+                    "status": 0,
+                    "creator_id": "odds_evt_950",
+                }
+            ],
+            "Bets": [
+                {
+                    "bet_id": 9501,
+                    "event_id": 950,
+                    "app_uuid": "u_score",
+                    "choice": "A",
+                    "amount": 1000,
+                    "locked_odds": 1.8,
+                    "status": 0,
+                }
+            ],
+            "Users": [
+                {"app_uuid": "u_score", "user_id": "u_score", "bank": 2000, "daily_lvl": 1, "active_buffs": {}},
+                {"app_uuid": ledger.TREASURY_UUID, "user_id": ledger.TREASURY_UUID, "bank": 0, "daily_lvl": 99},
+            ],
+            "Active_Effects": [],
+            "System_State": [{"id": 1, "fever_count": 1, "blood_moon_expires_at": None}],
+            "Transactions": [],
+        })
+
+        api_fixtures = [
+            {
+                "fixture": {"timestamp": now_ts - 7200, "status": {"short": "FT"}},
+                "teams": {"home": {"name": "Arsenal"}, "away": {"name": "Wolves"}},
+                "score": {"fulltime": {"home": 3, "away": 0}},
+            }
+        ]
+
+        patches = _patch_supabase_everywhere(fake_sb)
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], \
+             patch.object(internal, "fetch_api_football_finished_fixtures", AsyncMock(return_value=api_fixtures)):
+            summary = await internal.auto_settle_pending_events()
+            self.assertEqual(summary["settled_events"], 1)
+            self.assertEqual(fake_sb.tables["Events"][0]["final_score"], "3 - 0")
+
+            my_bets = await betting.get_my_bets(user=dependencies.UserContext("u_score"))
+            self.assertEqual(len(my_bets), 1)
+            self.assertEqual(my_bets[0]["final_score"], "3 - 0")
+
+            await internal._execute_revert_by_event_id(950)
+            self.assertIsNone(fake_sb.tables["Events"][0]["final_score"])
 
 
 if __name__ == "__main__":

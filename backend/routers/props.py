@@ -73,8 +73,8 @@ PROP_DEFINITIONS = {
     "P08": {
         "name": "1.5x Odds Boost (賠率 1.5x)",
         "base": 6, "min": 3, "max": 11,
-        "weaker_desc": "隨機單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月禁用)",
-        "greater_desc": "自選單場未強化賽事之全選項總賠率 x1.5 (可配盲盒，血月禁用)",
+        "weaker_desc": "隨機單場未強化賽事之全選項總賠率 x1.5 (不可與盲盒併用，血月禁用)",
+        "greater_desc": "自選單場未強化賽事之全選項總賠率 x1.5 (不可與盲盒併用，血月禁用)",
     },
     "P09": {
         "name": "Tax Shield (免稅卡)",
@@ -859,15 +859,46 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
                     detail="目前場上所有待開賽事皆已被你強化過 (或無待開賽事)，暫時無法使用 P08！",
                 )
 
+            bets_resp = (
+                supabase.table("Bets")
+                .select("event_id")
+                .eq("app_uuid", app_uuid)
+                .eq("status", 0)
+                .eq("is_mystery_box", True)
+                .execute()
+            )
+            mystery_locked_eids = {
+                int(b["event_id"])
+                for b in (getattr(bets_resp, "data", []) if bets_resp else [])
+                if b.get("event_id") is not None
+            }
+
             if tier == "weaker":
-                chosen_ev = random.choice(unboosted_events)
+                weaker_candidates = [
+                    e for e in unboosted_events
+                    if int(e["event_id"]) not in mystery_locked_eids
+                ]
+                if not weaker_candidates:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="目前所有未強化之待開賽事皆已被盲盒鎖定，暫時無法使用隨機 P08（道具未消耗）！",
+                    )
+                chosen_ev = random.choice(weaker_candidates)
             else:
                 if req.event_id is None:
                     raise HTTPException(status_code=400, detail="Greater 品質的 P08 必須指定目標賽事的 event_id。")
-                target_eid = int(req.event_id)
+                try:
+                    target_eid = int(req.event_id)
+                except (TypeError, ValueError):
+                    raise HTTPException(status_code=400, detail="無效的 event_id 格式。")
+                if target_eid in mystery_locked_eids:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="該場賽事已由盲盒鎖定無法再加注，無法套用 P08 強化（道具未消耗）！",
+                    )
                 chosen_ev = next((e for e in unboosted_events if int(e["event_id"]) == target_eid), None)
                 if not chosen_ev:
-                    raise HTTPException(status_code=400, detail="指定的賽事不存在、已結算，或已經被 P08 強化過了。")
+                    raise HTTPException(status_code=400, detail="指定的賽事不存在、已開賽／結算，或已經被 P08 強化過了。")
 
             boosted_list.append(int(chosen_ev["event_id"]))
             active_buffs["boosted_matches"] = boosted_list

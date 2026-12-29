@@ -29,6 +29,7 @@ export default function HomePage() {
     wakeStatusText,
     toastMessage,
     restoreSession,
+    syncForegroundData,
     logoutSession,
     isAuthenticated,
   } = useStore();
@@ -43,6 +44,32 @@ export default function HomePage() {
   useEffect(() => {
     restoreSession();
   }, [restoreSession]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncForegroundData();
+      }
+    };
+    const handleFocus = () => {
+      void syncForegroundData();
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void syncForegroundData();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [isAuthenticated, syncForegroundData]);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 5000);

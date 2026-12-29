@@ -15,6 +15,7 @@ export const BankView: React.FC = () => {
     activeBuffs,
     targetablePlayers,
     matches,
+    myBets,
     spyResultModal,
     closeSpyModal,
     claimDaily,
@@ -51,6 +52,18 @@ export const BankView: React.FC = () => {
   const totalUsedSlots =
     inventory.length + activeEffectSlots.length + (isTaxFreeActive ? 1 : 0);
   const isBeltFull = totalUsedSlots >= 5;
+
+  const nowSec = Math.floor(nowMs / 1000);
+  const mysteryLockedEvents = new Set(
+    (myBets || [])
+      .filter((b) => b.status === 'pending' && b.is_mystery_box && b.event_id)
+      .map((b) => String(b.event_id))
+  );
+  const pendingBetEvents = new Set(
+    (myBets || [])
+      .filter((b) => b.status === 'pending' && !b.is_mystery_box && b.event_id)
+      .map((b) => String(b.event_id))
+  );
 
   const todayHkt = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Hong_Kong',
@@ -532,6 +545,12 @@ export const BankView: React.FC = () => {
               </div>
             )}
 
+            {selectedProp.prop_code === 'P08' && (
+              <div className="text-[10px] text-amber-300/90 bg-amber-500/10 border border-amber-500/25 px-2 py-1 leading-snug">
+                ⚠ P08 不可與 MYSTERY BOX 併用（盲盒場次已排除，強化後亦不會被盲盒抽中）
+              </div>
+            )}
+
             {selectedProp.prop_code === 'P08' && selectedProp.tier === 'greater' && (
               <div className="space-y-1">
                 <label className="text-[9px] uppercase tracking-widest text-zinc-500">
@@ -544,10 +563,16 @@ export const BankView: React.FC = () => {
                 >
                   <option value="">-- SELECT MATCH --</option>
                   {matches
-                    .filter((m) => !m.is_p08_boosted)
+                    .filter(
+                      (m) =>
+                        !m.is_p08_boosted &&
+                        (m.commence_time == null || m.commence_time > nowSec) &&
+                        !mysteryLockedEvents.has(String(m.event_id))
+                    )
                     .map((m) => (
                       <option key={m.event_id} value={String(m.event_id)}>
-                        {m.title}
+                        [{m.league}] {m.clean_title || m.title}
+                        {pendingBetEvents.has(String(m.event_id)) ? ' (已下注)' : ''}
                       </option>
                     ))}
                 </select>
