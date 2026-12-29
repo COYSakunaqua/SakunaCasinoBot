@@ -64,10 +64,16 @@ export default function HomePage() {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', handleFocus);
     window.addEventListener('pageshow', handlePageShow);
+    const syncTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncForegroundData();
+      }
+    }, 20000);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('pageshow', handlePageShow);
+      clearInterval(syncTimer);
     };
   }, [isAuthenticated, syncForegroundData]);
 

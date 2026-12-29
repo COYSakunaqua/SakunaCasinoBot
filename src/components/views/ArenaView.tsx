@@ -104,6 +104,7 @@ export const ArenaView: React.FC = () => {
     placeBet,
     buyMysteryBox,
     useProp,
+    syncForegroundData,
   } = useStore();
 
   // 頂部篩選器狀態：'ALL' | 動態聯賽代碼 ('EPL', 'UCL'...) | 'LAST_10_BETS'
@@ -448,7 +449,10 @@ export const ArenaView: React.FC = () => {
           <div className="shrink-0 pl-2 border-l border-white/15">
             <button
               type="button"
-              onClick={() => setActiveFilter('LAST_10_BETS')}
+              onClick={() => {
+                setActiveFilter('LAST_10_BETS');
+                void syncForegroundData();
+              }}
               className={`px-2.5 py-1.5 text-[10px] uppercase tracking-wider shrink-0 border transition-colors ${
                 activeFilter === 'LAST_10_BETS'
                   ? 'bg-amber-500/20 border-amber-400 text-amber-300 font-bold'

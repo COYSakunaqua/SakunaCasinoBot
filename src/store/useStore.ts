@@ -30,6 +30,7 @@ const api = axios.create({
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
   _retryCount?: number;
   _silentWarmup?: boolean;
+  _silentBackground?: boolean;
 }
 
 const SLOW_HINT_MS = 3500;
@@ -113,7 +114,7 @@ export const useStore = create<CasinoStore>((set, get) => {
   let slowTimer: ReturnType<typeof setTimeout> | null = null;
   let fetchAllPromise: Promise<boolean> | null = null;
   let lastFetchCompletedAt = 0;
-  const FOREGROUND_SYNC_COOLDOWN_MS = 5000;
+  const FOREGROUND_SYNC_COOLDOWN_MS = 2000;
 
   const scheduleSlowHint = () => {
     if (slowTimer) return;
@@ -133,7 +134,7 @@ export const useStore = create<CasinoStore>((set, get) => {
   };
 
   const finishRequest = (cfg?: RetryableRequestConfig) => {
-    if (cfg?._silentWarmup) return;
+    if (cfg?._silentWarmup || cfg?._silentBackground) return;
     inFlightCount = Math.max(0, inFlightCount - 1);
     if (inFlightCount === 0) {
       if (slowTimer) {
@@ -147,7 +148,7 @@ export const useStore = create<CasinoStore>((set, get) => {
   };
 
   const canRetryForWakeup = (cfg: RetryableRequestConfig | undefined, err: any): boolean => {
-    if (!cfg || cfg._silentWarmup) return false;
+    if (!cfg || cfg._silentWarmup || cfg._silentBackground) return false;
     const status = err?.response?.status;
     const isGatewayErr = status === 502 || status === 503 || status === 504;
     const isRetryableWriteErr = status === 502 || status === 503;
@@ -173,7 +174,7 @@ export const useStore = create<CasinoStore>((set, get) => {
     if (token) {
       cfg.headers.Authorization = `Bearer ${token}`;
     }
-    if (!cfg._silentWarmup && !cfg._retryCount) {
+    if (!cfg._silentWarmup && !cfg._silentBackground && !cfg._retryCount) {
       inFlightCount += 1;
       scheduleSlowHint();
     }
@@ -278,6 +279,9 @@ export const useStore = create<CasinoStore>((set, get) => {
         return;
       }
       set({ currentView: view });
+      if (view !== 'AUTH') {
+        void get().syncForegroundData();
+      }
     },
 
     setActiveTreeTab: (tab: TreeSubTab) => set({ activeTreeTab: tab }),
@@ -331,14 +335,21 @@ export const useStore = create<CasinoStore>((set, get) => {
       if (!get().token) return false;
       if (fetchAllPromise) return fetchAllPromise;
 
+      const isSilent = Boolean(opts?.silent);
+      const reqCfg = isSilent
+        ? ({ _silentBackground: true } as Partial<RetryableRequestConfig> as any)
+        : undefined;
+
       fetchAllPromise = (async () => {
-        set({ isLoading: true });
+        if (!isSilent) {
+          set({ isLoading: true });
+        }
         try {
           const [overviewRes, propsRes, matchesRes, betsRes] = await Promise.all([
-            api.get('/economy/overview'),
-            api.get('/props/status'),
-            api.get('/betting/matches'),
-            api.get('/betting/my_bets'),
+            api.get('/economy/overview', reqCfg),
+            api.get('/props/status', reqCfg),
+            api.get('/betting/matches', reqCfg),
+            api.get('/betting/my_bets', reqCfg),
           ]);
 
           const fetchedUser = overviewRes.data.user;
@@ -377,13 +388,15 @@ export const useStore = create<CasinoStore>((set, get) => {
             lastFetchCompletedAt = 0;
             set({ token: null, isAuthenticated: false, currentView: 'AUTH' });
           }
-          if (!opts?.silent || status === 401 || status === 403) {
+          if (!isSilent || status === 401 || status === 403) {
             showToast(extractErr(err), 'error');
           }
           return false;
         } finally {
           fetchAllPromise = null;
-          set({ isLoading: false });
+          if (!isSilent) {
+            set({ isLoading: false });
+          }
         }
       })();
 
