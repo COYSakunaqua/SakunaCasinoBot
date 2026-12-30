@@ -1,7 +1,7 @@
 // src/components/views/ArenaView.tsx
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PropItem, PendingEffect, MatchEvent, ActiveBet } from '@/types/casino';
@@ -125,6 +125,24 @@ export const ArenaView: React.FC = () => {
   const [delayHours, setDelayHours] = useState<number>(0);
   const [targetEventId, setTargetEventId] = useState<string>('');
   const [nowMs, setNowMs] = useState<number>(Date.now());
+  const beltRef = useRef<HTMLElement | null>(null);
+  const [beltHeight, setBeltHeight] = useState<number>(0);
+
+  useEffect(() => {
+    const el = beltRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      setBeltHeight(el.getBoundingClientRect().height);
+    };
+    updateHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const h = entries[0]?.target.getBoundingClientRect().height ?? el.getBoundingClientRect().height;
+      setBeltHeight(h);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -399,7 +417,10 @@ export const ArenaView: React.FC = () => {
 
   return (
     <>
-      <main className="relative z-20 flex-1 overflow-y-auto pb-48 space-y-4 p-4 text-xs font-mono">
+      <main
+        className="relative z-20 flex-1 overflow-y-auto space-y-4 p-4 text-xs font-mono"
+        style={{ paddingBottom: `${Math.max(192, Math.ceil(beltHeight) + 72)}px` }}
+      >
         {/* SECTION 1: NUCLEAR MYSTERY BOX TERMINAL */}
         <section className="bg-black/50 backdrop-blur-md border border-white/10 border-l-2 border-l-amber-500 p-4 space-y-3 relative group">
           <div className="absolute top-0 right-0 w-2 h-2 border-t border-r border-amber-500/60"></div>
@@ -1064,7 +1085,10 @@ export const ArenaView: React.FC = () => {
       </main>
 
       {/* SECTION 4: FLOATING TACTICAL UTILITY BELT (Sticky right above the bottom 4-tab dock) */}
-      <aside className="fixed bottom-12 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-30 bg-zinc-950/95 backdrop-blur-md border-t border-white/15 px-3 py-2 space-y-1.5 shadow-[0_-4px_16px_rgba(0,0,0,0.8)] font-mono">
+      <aside
+        ref={beltRef}
+        className="fixed bottom-12 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-30 bg-zinc-950/95 backdrop-blur-md border-t border-white/15 px-3 py-2 space-y-1.5 shadow-[0_-4px_16px_rgba(0,0,0,0.8)] font-mono"
+      >
         <div className="flex items-center justify-between text-[9px] tracking-wider">
           <span className="text-zinc-400 uppercase tracking-widest">
             PROP BELT ({totalUsedSlots}/5)

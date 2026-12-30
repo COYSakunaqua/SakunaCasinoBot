@@ -39,6 +39,13 @@ export default function HomePage() {
   const [settleChoice, setSettleChoice] = useState<'A' | 'B' | 'C'>('A');
   const [grantPropCode, setGrantPropCode] = useState<string>('P08');
   const [grantPropTier, setGrantPropTier] = useState<'greater' | 'weaker'>('greater');
+  const [pendingAdminConfirm, setPendingAdminConfirm] = useState<{
+    title: string;
+    warning: string;
+    action: string;
+    payload?: Record<string, any>;
+    onSuccess?: () => void;
+  } | null>(null);
   const [nowMs, setNowMs] = useState<number>(Date.now());
 
   useEffect(() => {
@@ -121,7 +128,10 @@ export default function HomePage() {
               </div>
               <button
                 type="button"
-                onClick={() => setAdminModalOpen(false)}
+                onClick={() => {
+                  setPendingAdminConfirm(null);
+                  setAdminModalOpen(false);
+                }}
                 className="px-2 py-0.5 bg-white/5 hover:bg-white/15 border border-white/15 text-[10px] text-zinc-300"
               >
                 關閉 ✕
@@ -142,12 +152,19 @@ export default function HomePage() {
                   >
                     📡 抓取最新盤口
                   </DebouncedButton>
-                  <DebouncedButton
-                    onAsyncClick={() => adminExecute('SETTLE_LIVE_MATCHES')}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingAdminConfirm({
+                        title: '自動結算所有已完賽場次',
+                        warning: '此操作將立即對所有已完賽賽事執行結算，並直接變動正式玩家的餘額、戰績與國庫稅收。',
+                        action: 'SETTLE_LIVE_MATCHES',
+                      })
+                    }
                     className="w-full py-1.5 px-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold leading-snug"
                   >
                     ⚖️ 自動結算已完賽
-                  </DebouncedButton>
+                  </button>
                 </div>
 
                 <div className="space-y-1.5 pt-1">
@@ -173,19 +190,39 @@ export default function HomePage() {
                       <option value="B">和局 (B)</option>
                       <option value="C">客勝 (C)</option>
                     </select>
-                    <DebouncedButton
+                    <button
+                      type="button"
                       disabled={!settleEventId}
-                      onAsyncClick={async () => {
-                        await adminExecute('FORCE_SETTLE_EVENT', {
-                          event_id: settleEventId,
-                          winning_choice: settleChoice,
+                      onClick={() => {
+                        const targetMatch = matches.find(
+                          (m) => String(m.event_id) === settleEventId
+                        );
+                        const matchLabel = targetMatch
+                          ? `#${targetMatch.event_id} [${targetMatch.league}] ${
+                              targetMatch.clean_title || targetMatch.title
+                            }`
+                          : `#${settleEventId}`;
+                        const choiceLabel =
+                          settleChoice === 'A'
+                            ? '主勝 (A)'
+                            : settleChoice === 'B'
+                            ? '和局 (B)'
+                            : '客勝 (C)';
+                        setPendingAdminConfirm({
+                          title: '手動強制結算賽事',
+                          warning: `確定將「${matchLabel}」強制結算為「${choiceLabel}」嗎？所有押注此場次的玩家注單將立即派彩或判輸。`,
+                          action: 'FORCE_SETTLE_EVENT',
+                          payload: {
+                            event_id: settleEventId,
+                            winning_choice: settleChoice,
+                          },
+                          onSuccess: () => setSettleEventId(''),
                         });
-                        setSettleEventId('');
                       }}
-                      className="w-full px-2 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500 text-emerald-300 text-[10px] font-bold"
+                      className="w-full px-2 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 disabled:opacity-40 disabled:cursor-not-allowed border border-emerald-500 text-emerald-300 text-[10px] font-bold"
                     >
                       強制結算 (SETTLE)
-                    </DebouncedButton>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -206,36 +243,56 @@ export default function HomePage() {
                     className="w-full bg-zinc-900 border border-white/20 px-2.5 py-1.5 text-xs text-zinc-100"
                   />
                   <div className="grid grid-cols-2 gap-1.5">
-                    <DebouncedButton
-                      type="submit"
+                    <button
+                      type="button"
                       disabled={!revertEventId.trim()}
-                      onAsyncClick={async () => {
-                        await adminExecute('REVERT_EVENT', { event_id: revertEventId.trim() });
-                        setRevertEventId('');
+                      onClick={() => {
+                        const eid = revertEventId.trim();
+                        setPendingAdminConfirm({
+                          title: '賽果倒帶 (REVERT)',
+                          warning: `確定將 Event ID #${eid} 執行賽果倒帶嗎？此操作將追回已派發獎金、還原帳本，並將賽事重新設為未結算狀態。`,
+                          action: 'REVERT_EVENT',
+                          payload: { event_id: eid },
+                          onSuccess: () => setRevertEventId(''),
+                        });
                       }}
-                      className="w-full px-2 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500 text-rose-200 text-[10px] font-bold"
+                      className="w-full px-2 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 disabled:opacity-40 disabled:cursor-not-allowed border border-rose-500 text-rose-200 text-[10px] font-bold"
                     >
                       ↺ 賽果倒帶 (REVERT)
-                    </DebouncedButton>
-                    <DebouncedButton
+                    </button>
+                    <button
+                      type="button"
                       disabled={!revertEventId.trim()}
-                      onAsyncClick={async () => {
-                        await adminExecute('VOID_EVENT', { event_id: revertEventId.trim() });
-                        setRevertEventId('');
+                      onClick={() => {
+                        const eid = revertEventId.trim();
+                        setPendingAdminConfirm({
+                          title: '作廢賽事並退款 (VOID)',
+                          warning: `確定永久作廢 Event ID #${eid} 嗎？所有玩家的下注本金將全額退還，賽事無法恢復。`,
+                          action: 'VOID_EVENT',
+                          payload: { event_id: eid },
+                          onSuccess: () => setRevertEventId(''),
+                        });
                       }}
-                      className="w-full px-2 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400 text-orange-200 text-[10px] font-bold"
+                      className="w-full px-2 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 disabled:opacity-40 disabled:cursor-not-allowed border border-orange-400 text-orange-200 text-[10px] font-bold"
                     >
                       🚫 作廢並退款 (VOID)
-                    </DebouncedButton>
+                    </button>
                   </div>
                 </form>
 
-                <DebouncedButton
-                  onAsyncClick={() => adminExecute('RESPEC_ALL')}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingAdminConfirm({
+                      title: '全體重置並退還 TP 與 PP',
+                      warning: '高風險操作：這將重置「所有玩家」的天賦樹與道具機率配置，並退還所有已消耗的 TP 與 PP。確定執行嗎？',
+                      action: 'RESPEC_ALL',
+                    })
+                  }
                   className="w-full py-2 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[10px] font-bold tracking-wider"
                 >
                   ♻️ 全體退還已消耗 TP 與 PP (RESPEC_ALL)
-                </DebouncedButton>
+                </button>
               </div>
 
               {/* 03. 系統狀態控制（正式環境可用） */}
@@ -244,12 +301,21 @@ export default function HomePage() {
                   03. 系統狀態控制（SYSTEM STATE）
                 </div>
 
-                <DebouncedButton
-                  onAsyncClick={() => adminExecute('TOGGLE_BLOOD_MOON')}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingAdminConfirm({
+                      title: `${isLiveBloodMoon ? '關閉' : '開啟'}血月狂熱狀態`,
+                      warning: `確定要立即「${
+                        isLiveBloodMoon ? '關閉' : '開啟 24 小時'
+                      }」血月狂熱嗎？此操作將立即影響所有玩家（全服 0% 免稅、輸單 20% 退水、All-in 2.2x 暴擊）。`,
+                      action: 'TOGGLE_BLOOD_MOON',
+                    })
+                  }
                   className="w-full py-2 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-300 text-[10px] font-bold"
                 >
                   🩸 切換血月狂熱狀態 (TOGGLE_BLOOD_MOON)
-                </DebouncedButton>
+                </button>
               </div>
 
               {/* 測試沙盒工具（預設收合，僅 Mastermind 可用） */}
@@ -362,28 +428,103 @@ export default function HomePage() {
                       ⚠ 全服測試指令（會影響正式玩家）
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
-                      <DebouncedButton
-                        onAsyncClick={() => adminExecute('SEED_MOCK_MATCHES')}
-                        className="w-full py-1.5 px-1.5 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-bold leading-snug"
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingAdminConfirm({
+                            title: '建立 5 場模擬賽事',
+                            warning: '此操作會將 5 場模擬假賽事直接加入正式 ARENA 盤口，所有正式玩家都會看到且可下注。確定執行嗎？',
+                            action: 'SEED_MOCK_MATCHES',
+                          })
+                        }
+                        className="w-full py-1.5 px-1.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-[10px] font-bold leading-snug"
                       >
                         ⚽ 建立 5 場模擬賽事
-                      </DebouncedButton>
-                      <DebouncedButton
-                        onAsyncClick={() => adminExecute('FUND_TREASURY')}
-                        className="w-full py-1.5 px-1.5 bg-white/5 border border-white/15 text-zinc-200 text-[10px] leading-snug"
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingAdminConfirm({
+                            title: '國庫注資 +$200,000',
+                            warning: '確定要向正式國庫注入 $200,000 嗎？這可能會影響隔日血月觸發判定與 P05 劫國庫的金額。',
+                            action: 'FUND_TREASURY',
+                          })
+                        }
+                        className="w-full py-1.5 px-1.5 bg-white/5 hover:bg-white/15 border border-white/15 text-zinc-200 text-[10px] leading-snug"
                       >
                         🏦 國庫注資 +$200,000
-                      </DebouncedButton>
+                      </button>
                     </div>
-                    <DebouncedButton
-                      onAsyncClick={() => adminExecute('TEST_WEEKLY_PODIUM')}
-                      className="w-full py-1.5 bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[10px] font-bold"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingAdminConfirm({
+                          title: '立即強制結算週榜前 3 名',
+                          warning: '高風險操作：將立即依目前淨利向正式玩家派發週冠獎勵（現金、10% 國庫分紅、道具與 TP）。確定執行嗎？',
+                          action: 'TEST_WEEKLY_PODIUM',
+                        })
+                      }
+                      className="w-full py-1.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 text-[10px] font-bold"
                     >
                       🏆 強制結算週榜前 3 名
-                    </DebouncedButton>
+                    </button>
                   </div>
                 </div>
               </details>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dangerous Admin Action Confirmation Overlay */}
+      {isAuthenticated && isMastermind && isAdminModalOpen && pendingAdminConfirm && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 font-mono"
+          onClick={() => setPendingAdminConfirm(null)}
+        >
+          <div
+            className="w-full max-w-[360px] bg-zinc-950 border border-rose-500/60 border-l-2 border-l-rose-500 p-4 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-2">
+              <span className="text-xs font-bold text-rose-400 tracking-wider">
+                ⚠ 危險操作確認
+              </span>
+              <button
+                type="button"
+                onClick={() => setPendingAdminConfirm(null)}
+                className="text-[10px] text-zinc-400 hover:text-white px-1"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="text-xs font-bold text-zinc-100">
+              {pendingAdminConfirm.title}
+            </div>
+            <div className="p-2.5 bg-rose-950/50 border border-rose-500/50 text-[11px] text-rose-200 leading-relaxed">
+              {pendingAdminConfirm.warning}
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingAdminConfirm(null)}
+                className="py-2 bg-white/5 hover:bg-white/15 border border-white/20 text-zinc-200 text-xs font-bold"
+              >
+                取消
+              </button>
+              <DebouncedButton
+                onAsyncClick={async () => {
+                  const current = pendingAdminConfirm;
+                  setPendingAdminConfirm(null);
+                  const res = await adminExecute(current.action, current.payload);
+                  if (res) {
+                    current.onSuccess?.();
+                  }
+                }}
+                className="py-2 bg-rose-600/30 hover:bg-rose-600/45 border border-rose-500 text-rose-100 text-xs font-bold"
+              >
+                確認執行
+              </DebouncedButton>
             </div>
           </div>
         </div>

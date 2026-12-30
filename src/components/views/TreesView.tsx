@@ -1,7 +1,7 @@
 // src/components/views/TreesView.tsx
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PropItem, PendingEffect } from '@/types/casino';
@@ -37,6 +37,24 @@ export const TreesView: React.FC = () => {
   const [targetEventId, setTargetEventId] = useState<string>('');
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(Date.now());
+  const beltRef = useRef<HTMLElement | null>(null);
+  const [beltHeight, setBeltHeight] = useState<number>(0);
+
+  useEffect(() => {
+    const el = beltRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      setBeltHeight(el.getBoundingClientRect().height);
+    };
+    updateHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const h = entries[0]?.target.getBoundingClientRect().height ?? el.getBoundingClientRect().height;
+      setBeltHeight(h);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -196,7 +214,10 @@ export const TreesView: React.FC = () => {
 
   return (
     <>
-      <main className="relative z-20 flex-1 overflow-y-auto pb-48 space-y-4 p-4 text-xs font-mono">
+      <main
+        className="relative z-20 flex-1 overflow-y-auto space-y-4 p-4 text-xs font-mono"
+        style={{ paddingBottom: `${Math.max(192, Math.ceil(beltHeight) + 72)}px` }}
+      >
         <section className="bg-black/50 backdrop-blur-md border border-white/15 p-1.5 grid grid-cols-2 gap-1.5">
           <button
             type="button"
@@ -429,7 +450,10 @@ export const TreesView: React.FC = () => {
         )}
       </main>
 
-      <aside className="fixed bottom-12 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-30 bg-zinc-950/95 backdrop-blur-md border-t border-white/15 px-3 py-2 space-y-1.5 shadow-[0_-4px_16px_rgba(0,0,0,0.8)] font-mono">
+      <aside
+        ref={beltRef}
+        className="fixed bottom-12 left-1/2 -translate-x-1/2 w-full max-w-[420px] z-30 bg-zinc-950/95 backdrop-blur-md border-t border-white/15 px-3 py-2 space-y-1.5 shadow-[0_-4px_16px_rgba(0,0,0,0.8)] font-mono"
+      >
         <div className="flex items-center justify-between text-[9px] tracking-wider">
           <span className="text-zinc-400 uppercase tracking-widest">
             PROP BELT ({totalUsedSlots}/5)
