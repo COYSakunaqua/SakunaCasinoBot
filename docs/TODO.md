@@ -53,7 +53,7 @@
     * [x] 道具名稱與效果說明（`backend/routers/props.py`、`TacticalManualModal.tsx`）
     * [x] `[?]` 說明書內文（`TacticalManualModal.tsx`）
     * [x] Toast 與後端錯誤／成功提示訊息（`useStore.ts`、`backend/routers/*.py`）
-    * [x] Admin 面板（`src/app/page.tsx`）— 已統一繁體中文術語並保留關鍵代號，同時將正式維運指令與預設收合之 `DEV ONLY` 測試沙盒區分開。
+    * [x] Admin 面板（`src/app/page.tsx`）— 已統一繁體中文術語並保留關鍵代號，同時將正式維運指令與預設收合之測試沙盒區分開。
 
 ---
 

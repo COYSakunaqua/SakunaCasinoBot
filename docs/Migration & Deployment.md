@@ -33,7 +33,7 @@
 > **免費方案特性**：Render Free Tier 閒置 15 分鐘會休眠（喚醒約 50 秒），前端 Axios timeout 已放寬至 `65000ms`，GitHub Actions 亦已內建 `/api/health` 喚醒重試。
 
 * **必要環境變數檢查清單**：
-  * `ENV=production`（強制鎖死 `DEV_UAT_TOKEN` 與測試作弊指令 `TWEAK_SELF`, `GRANT_PROP`, `SEED_MOCK_MATCHES`, `CLEAR_BELT_AND_COOLDOWNS`, `FUND_TREASURY`, `TEST_WEEKLY_PODIUM`）
+  * `ENV=production`（強制鎖死 `DEV_UAT_TOKEN` 並停用 Mastermind 簽到時觸發的涓滴補助；Mastermind PIN 管理員控制台之沙盒工具於正式環境仍保留開放供驗證使用）
   * `UAT_MASTER_PIN=<非預設值機密 4 位數 PIN>`（`ENV=production` 時若仍為預設 `9999` 將 Fail-Fast 拒絕啟動）
   * `CRON_SECRET=<供 GitHub Actions 驗證的 x-cron-secret>`（`ENV=production` 時若仍為預設字串將 Fail-Fast 拒絕啟動）
   * `SUPABASE_URL` / `SUPABASE_KEY`（後端亦相容 `SUPABASE_SERVICE_ROLE_KEY`）

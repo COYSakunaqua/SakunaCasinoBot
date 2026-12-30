@@ -128,7 +128,7 @@ export default function HomePage() {
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto space-y-4 text-[11px] text-zinc-300">
+            <div className="p-4 overflow-y-auto overflow-x-hidden space-y-4 text-[11px] text-zinc-300">
               {/* 01. 賽事盤口與結算（正式環境可用） */}
               <div className="space-y-2 bg-black/60 border border-white/10 p-3">
                 <div className="text-[10px] font-bold text-emerald-400 tracking-wider">
@@ -138,23 +138,23 @@ export default function HomePage() {
                 <div className="grid grid-cols-2 gap-1.5">
                   <DebouncedButton
                     onAsyncClick={() => adminExecute('FETCH_LIVE_MATCHES')}
-                    className="py-1.5 px-2 bg-white/5 hover:bg-white/15 border border-white/15 text-zinc-200 text-[10px] font-bold leading-snug"
+                    className="w-full py-1.5 px-2 bg-white/5 hover:bg-white/15 border border-white/15 text-zinc-200 text-[10px] font-bold leading-snug"
                   >
-                    📡 抓取最新盤口 (FETCH_LIVE_MATCHES)
+                    📡 抓取最新盤口
                   </DebouncedButton>
                   <DebouncedButton
                     onAsyncClick={() => adminExecute('SETTLE_LIVE_MATCHES')}
-                    className="py-1.5 px-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold leading-snug"
+                    className="w-full py-1.5 px-2 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold leading-snug"
                   >
-                    ⚖️ 自動結算已完賽 (SETTLE_LIVE_MATCHES)
+                    ⚖️ 自動結算已完賽
                   </DebouncedButton>
                 </div>
 
-                <div className="flex items-center gap-1.5 pt-1">
+                <div className="space-y-1.5 pt-1">
                   <select
                     value={settleEventId}
                     onChange={(e) => setSettleEventId(e.target.value)}
-                    className="flex-1 bg-zinc-900 border border-white/20 text-[10px] text-zinc-100 p-1.5 truncate"
+                    className="w-full min-w-0 bg-zinc-900 border border-white/20 text-[10px] text-zinc-100 p-1.5"
                   >
                     <option value="">-- 選擇待開賽場次 --</option>
                     {matches.map((m) => (
@@ -163,28 +163,30 @@ export default function HomePage() {
                       </option>
                     ))}
                   </select>
-                  <select
-                    value={settleChoice}
-                    onChange={(e) => setSettleChoice(e.target.value as 'A' | 'B' | 'C')}
-                    className="bg-zinc-900 border border-white/20 text-[10px] text-zinc-100 p-1.5"
-                  >
-                    <option value="A">主勝 (A)</option>
-                    <option value="B">和局 (B)</option>
-                    <option value="C">客勝 (C)</option>
-                  </select>
-                  <DebouncedButton
-                    disabled={!settleEventId}
-                    onAsyncClick={async () => {
-                      await adminExecute('FORCE_SETTLE_EVENT', {
-                        event_id: settleEventId,
-                        winning_choice: settleChoice,
-                      });
-                      setSettleEventId('');
-                    }}
-                    className="px-2.5 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500 text-emerald-300 text-[10px] font-bold shrink-0"
-                  >
-                    強制結算 (SETTLE)
-                  </DebouncedButton>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={settleChoice}
+                      onChange={(e) => setSettleChoice(e.target.value as 'A' | 'B' | 'C')}
+                      className="w-full min-w-0 bg-zinc-900 border border-white/20 text-[10px] text-zinc-100 p-1.5"
+                    >
+                      <option value="A">主勝 (A)</option>
+                      <option value="B">和局 (B)</option>
+                      <option value="C">客勝 (C)</option>
+                    </select>
+                    <DebouncedButton
+                      disabled={!settleEventId}
+                      onAsyncClick={async () => {
+                        await adminExecute('FORCE_SETTLE_EVENT', {
+                          event_id: settleEventId,
+                          winning_choice: settleChoice,
+                        });
+                        setSettleEventId('');
+                      }}
+                      className="w-full px-2 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500 text-emerald-300 text-[10px] font-bold"
+                    >
+                      強制結算 (SETTLE)
+                    </DebouncedButton>
+                  </div>
                 </div>
               </div>
 
@@ -211,7 +213,7 @@ export default function HomePage() {
                         await adminExecute('REVERT_EVENT', { event_id: revertEventId.trim() });
                         setRevertEventId('');
                       }}
-                      className="px-2.5 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500 text-rose-200 text-[10px] font-bold"
+                      className="w-full px-2 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500 text-rose-200 text-[10px] font-bold"
                     >
                       ↺ 賽果倒帶 (REVERT)
                     </DebouncedButton>
@@ -221,7 +223,7 @@ export default function HomePage() {
                         await adminExecute('VOID_EVENT', { event_id: revertEventId.trim() });
                         setRevertEventId('');
                       }}
-                      className="px-2.5 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400 text-orange-200 text-[10px] font-bold"
+                      className="w-full px-2 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400 text-orange-200 text-[10px] font-bold"
                     >
                       🚫 作廢並退款 (VOID)
                     </DebouncedButton>
@@ -250,27 +252,27 @@ export default function HomePage() {
                 </DebouncedButton>
               </div>
 
-              {/* 開發測試沙盒工具（預設收合，正式環境已停用） */}
+              {/* 測試沙盒工具（預設收合，僅 Mastermind 可用） */}
               <details className="bg-black/40 border border-dashed border-zinc-600/60 p-3">
-                <summary className="cursor-pointer text-[10px] font-bold text-zinc-400 hover:text-zinc-200 select-none">
-                  🧪 開發測試沙盒工具 (DEV ONLY · 正式環境已停用)
+                <summary className="cursor-pointer text-[10px] font-bold text-zinc-300 hover:text-white select-none">
+                  🧪 測試沙盒工具 (SANDBOX · 正式環境可用)
                 </summary>
 
                 <div className="pt-3 space-y-3">
-                  <div className="p-2 bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-200/90 leading-snug">
-                    ⚠ 以下為開發／UAT 測試指令，正式環境 (production) 後端已強制鎖死，點擊將被拒絕。
+                  <div className="p-2 bg-cyan-500/10 border border-cyan-500/30 text-[10px] text-cyan-200/90 leading-snug">
+                    ℹ 個人測試工具僅影響 Mastermind 帳號本身（不影響正式玩家）；下方全服測試指令會影響所有玩家，請謹慎使用。
                   </div>
 
-                  {/* 道具發放與腰帶重置 */}
+                  {/* 道具發放與腰帶重置（僅限自身） */}
                   <div className="space-y-2 bg-black/60 border border-white/10 p-2.5">
                     <div className="text-[10px] font-bold text-cyan-400 tracking-wider">
-                      道具發放與冷卻重置 (P01 ~ P10)
+                      道具發放與冷卻重置 (P01 ~ P10 · 僅限自身)
                     </div>
                     <div className="grid grid-cols-3 gap-1.5">
                       <select
                         value={grantPropCode}
                         onChange={(e) => setGrantPropCode(e.target.value)}
-                        className="col-span-2 bg-zinc-900 border border-white/20 text-[10px] text-zinc-100 p-1.5"
+                        className="col-span-2 w-full min-w-0 bg-zinc-900 border border-white/20 text-[10px] text-zinc-100 p-1.5"
                       >
                         {[
                           { code: 'P01', label: 'P01 吸血卡' },
@@ -292,7 +294,7 @@ export default function HomePage() {
                       <select
                         value={grantPropTier}
                         onChange={(e) => setGrantPropTier(e.target.value as 'greater' | 'weaker')}
-                        className="bg-zinc-900 border border-white/20 text-[10px] text-zinc-100 p-1.5"
+                        className="w-full min-w-0 bg-zinc-900 border border-white/20 text-[10px] text-zinc-100 p-1.5"
                       >
                         <option value="greater">Greater</option>
                         <option value="weaker">Weaker</option>
@@ -307,31 +309,31 @@ export default function HomePage() {
                       }
                       className="w-full py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400 text-cyan-200 text-[10px] font-bold"
                     >
-                      + 發放道具 (GRANT_PROP)
+                      + 發放道具
                     </DebouncedButton>
                     <DebouncedButton
                       onAsyncClick={() => adminExecute('CLEAR_BELT_AND_COOLDOWNS')}
-                      className="w-full py-1.5 bg-white/5 hover:bg-white/15 border border-white/20 text-zinc-200 text-[10px] font-bold"
+                      className="w-full py-1.5 px-2 bg-white/5 hover:bg-white/15 border border-white/20 text-zinc-200 text-[10px] font-bold leading-snug"
                     >
-                      🧹 清空 5 格戰術腰帶並重置每日冷卻 (CLEAR_BELT_AND_COOLDOWNS)
+                      🧹 清空 5 格戰術腰帶並重置每日冷卻
                     </DebouncedButton>
                   </div>
 
-                  {/* 帳號數值微調 */}
+                  {/* 帳號數值微調（僅限自身） */}
                   <div className="space-y-2 bg-black/60 border border-white/10 p-2.5">
                     <div className="text-[10px] font-bold text-emerald-400 tracking-wider">
-                      測試帳號數值調整 (TWEAK_SELF)
+                      測試帳號數值調整 (僅限自身)
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       <DebouncedButton
                         onAsyncClick={() => adminExecute('TWEAK_SELF', { add_bank: 500000 })}
-                        className="py-1.5 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold"
+                        className="w-full py-1.5 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold"
                       >
                         +$500,000 存款
                       </DebouncedButton>
                       <DebouncedButton
                         onAsyncClick={() => adminExecute('TWEAK_SELF', { add_tp: 5, add_pp: 5 })}
-                        className="py-1.5 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold"
+                        className="w-full py-1.5 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold"
                       >
                         +5 TP &amp; +5 PP
                       </DebouncedButton>
@@ -339,7 +341,7 @@ export default function HomePage() {
                         onAsyncClick={() =>
                           adminExecute('TWEAK_SELF', { set_vip: user?.vip === 1 ? 8 : 1 })
                         }
-                        className="py-1.5 bg-white/5 border border-white/15 text-zinc-200 text-[10px]"
+                        className="w-full py-1.5 bg-white/5 border border-white/15 text-zinc-200 text-[10px]"
                       >
                         切換 VIP 1 / VIP 8
                       </DebouncedButton>
@@ -347,37 +349,37 @@ export default function HomePage() {
                         onAsyncClick={() =>
                           adminExecute('TWEAK_SELF', { set_streak: (user?.streak ?? 0) >= 7 ? 2 : 7 })
                         }
-                        className="py-1.5 bg-white/5 border border-white/15 text-zinc-200 text-[10px]"
+                        className="w-full py-1.5 bg-white/5 border border-white/15 text-zinc-200 text-[10px]"
                       >
                         切換連勝 2 天 / 7 天
                       </DebouncedButton>
                     </div>
                   </div>
 
-                  {/* 模擬賽事、國庫與週榜測試 */}
-                  <div className="space-y-1.5 bg-black/60 border border-white/10 p-2.5">
+                  {/* 全服測試指令（會影響正式玩家） */}
+                  <div className="space-y-1.5 bg-black/60 border border-amber-500/30 p-2.5">
                     <div className="text-[10px] font-bold text-amber-400 tracking-wider">
-                      模擬賽事、國庫與週榜測試
+                      ⚠ 全服測試指令（會影響正式玩家）
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       <DebouncedButton
                         onAsyncClick={() => adminExecute('SEED_MOCK_MATCHES')}
-                        className="py-1.5 px-1.5 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-bold leading-snug"
+                        className="w-full py-1.5 px-1.5 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-bold leading-snug"
                       >
-                        ⚽ 建立 5 場模擬賽事 (SEED_MOCK_MATCHES)
+                        ⚽ 建立 5 場模擬賽事
                       </DebouncedButton>
                       <DebouncedButton
                         onAsyncClick={() => adminExecute('FUND_TREASURY')}
-                        className="py-1.5 px-1.5 bg-white/5 border border-white/15 text-zinc-200 text-[10px] leading-snug"
+                        className="w-full py-1.5 px-1.5 bg-white/5 border border-white/15 text-zinc-200 text-[10px] leading-snug"
                       >
-                        🏦 國庫注資 +$200,000 (FUND_TREASURY)
+                        🏦 國庫注資 +$200,000
                       </DebouncedButton>
                     </div>
                     <DebouncedButton
                       onAsyncClick={() => adminExecute('TEST_WEEKLY_PODIUM')}
                       className="w-full py-1.5 bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[10px] font-bold"
                     >
-                      🏆 立即強制結算週榜前 3 名 (TEST_WEEKLY_PODIUM)
+                      🏆 強制結算週榜前 3 名
                     </DebouncedButton>
                   </div>
                 </div>
