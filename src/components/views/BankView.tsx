@@ -5,7 +5,7 @@ import React, { useState, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PropItem, PendingEffect } from '@/types/casino';
-import { getChoiceLabel } from '@/utils/matchLabels';
+import { SpyFeedPanel } from '@/components/SpyFeedPanel';
 
 export const BankView: React.FC = () => {
   const {
@@ -16,8 +16,6 @@ export const BankView: React.FC = () => {
     targetablePlayers,
     matches,
     myBets,
-    spyResultModal,
-    closeSpyModal,
     claimDaily,
     claimDailySupply,
     upgradeVip,
@@ -609,41 +607,7 @@ export const BankView: React.FC = () => {
         )}
 
         {/* P10 Spy Glass Live Intercept Modal */}
-        {spyResultModal && (
-          <div className="mt-3 p-3 bg-zinc-900 border border-cyan-500/50 space-y-2 font-mono text-xs">
-            <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
-              <span className="text-cyan-400 font-bold">
-                SPY FEED: {spyResultModal.target_username} (VIP {spyResultModal.target_vip})
-              </span>
-              <button
-                type="button"
-                onClick={closeSpyModal}
-                className="text-[10px] text-zinc-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-            {spyResultModal.target_active_bets.length === 0 ? (
-              <p className="text-[11px] text-zinc-500">NO PENDING BETS.</p>
-            ) : (
-              <div className="space-y-1.5">
-                {spyResultModal.target_active_bets.map((b: any) => (
-                  <div
-                    key={b.bet_id}
-                    className="p-2 bg-black/60 border border-white/10 flex items-center justify-between gap-2 text-[11px]"
-                  >
-                    <span className="truncate">
-                      {b.event_title || `EVENT #${b.event_id}`} | PICK: <strong className="text-white">{getChoiceLabel(b.event_title, b.choice)}</strong>
-                    </span>
-                    <span className="text-emerald-400 shrink-0">
-                      ${Number(b.amount).toLocaleString()} @ {b.locked_odds}x
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        <SpyFeedPanel variant="card" />
       </section>
     </main>
   );

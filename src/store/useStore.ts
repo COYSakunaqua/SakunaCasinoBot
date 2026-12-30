@@ -67,6 +67,12 @@ interface CasinoStore {
     target_vip: number;
     target_active_bets: any[];
   } | null;
+  pendingArenaFocus: {
+    eventId: number;
+    choice: 'A' | 'B' | 'C';
+    mode: 'follow' | 'fade';
+    requestedAt: number;
+  } | null;
 
   matches: MatchEvent[];
   myBets: ActiveBet[];
@@ -78,6 +84,8 @@ interface CasinoStore {
   setAdminModalOpen: (open: boolean) => void;
   clearToast: () => void;
   closeSpyModal: () => void;
+  focusArenaMatch: (eventId: number, choice: 'A' | 'B' | 'C', mode: 'follow' | 'fade') => void;
+  clearPendingArenaFocus: () => void;
   restoreSession: () => Promise<void>;
   wakeBackend: () => void;
   logoutSession: () => void;
@@ -262,6 +270,7 @@ export const useStore = create<CasinoStore>((set, get) => {
     pendingEffects: [],
     targetablePlayers: [],
     spyResultModal: null,
+    pendingArenaFocus: null,
 
     matches: [],
     myBets: [],
@@ -289,6 +298,24 @@ export const useStore = create<CasinoStore>((set, get) => {
     setAdminModalOpen: (open: boolean) => set({ isAdminModalOpen: open }),
     clearToast: () => set({ toastMessage: null }),
     closeSpyModal: () => set({ spyResultModal: null }),
+    focusArenaMatch: (eventId, choice, mode) => {
+      if (!get().isAuthenticated) {
+        showToast('請先完成登入！', 'error');
+        return;
+      }
+      set({
+        pendingArenaFocus: {
+          eventId,
+          choice,
+          mode,
+          requestedAt: Date.now(),
+        },
+        spyResultModal: null,
+        currentView: 'ARENA',
+      });
+      void get().syncForegroundData();
+    },
+    clearPendingArenaFocus: () => set({ pendingArenaFocus: null }),
 
     wakeBackend: () => {
       if (hasTriggeredWarmup) return;

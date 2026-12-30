@@ -6,6 +6,7 @@ import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PropItem, PendingEffect, MatchEvent, ActiveBet } from '@/types/casino';
 import { getChoiceLabel } from '@/utils/matchLabels';
+import { SpyFeedPanel } from '@/components/SpyFeedPanel';
 
 const LINEUP_WINDOW_SECONDS = 4500;
 const LINEUP_NET_MULTIPLIER = 0.8;
@@ -99,8 +100,8 @@ export const ArenaView: React.FC = () => {
     pendingEffects,
     activeBuffs,
     targetablePlayers,
-    spyResultModal,
-    closeSpyModal,
+    pendingArenaFocus,
+    clearPendingArenaFocus,
     placeBet,
     buyMysteryBox,
     useProp,
@@ -115,6 +116,7 @@ export const ArenaView: React.FC = () => {
   const [selectedChoice, setSelectedChoice] = useState<'A' | 'B' | 'C' | null>(null);
   const [betAmountStr, setBetAmountStr] = useState<string>('');
   const [expandedBetGroups, setExpandedBetGroups] = useState<Record<string, boolean>>({});
+  const [highlightedMatchId, setHighlightedMatchId] = useState<number | null>(null);
 
   // 懸浮戰術腰帶選中道具狀態
   const [selectedPropUid, setSelectedPropUid] = useState<string | null>(null);
@@ -181,6 +183,56 @@ export const ArenaView: React.FC = () => {
     });
     return set;
   }, [myBets]);
+
+  useEffect(() => {
+    if (!pendingArenaFocus) return;
+    if (matches.length === 0) return;
+
+    setActiveFilter('ALL');
+    const targetMatch = openMatches.find(
+      (m) => Number(m.event_id) === Number(pendingArenaFocus.eventId)
+    );
+    clearPendingArenaFocus();
+    if (!targetMatch) return;
+
+    const eidKey = String(targetMatch.event_id);
+    const lockedSide = lockedChoiceByEvent[eidKey];
+    const isMysteryLocked = mysteryLockedEvents.has(eidKey);
+    if (isMysteryLocked || (lockedSide && lockedSide !== pendingArenaFocus.choice)) {
+      return;
+    }
+
+    setSelectedMatchId(targetMatch.event_id);
+    setSelectedChoice(pendingArenaFocus.choice);
+    setBetAmountStr('');
+    setHighlightedMatchId(targetMatch.event_id);
+  }, [
+    pendingArenaFocus,
+    matches,
+    openMatches,
+    lockedChoiceByEvent,
+    mysteryLockedEvents,
+    clearPendingArenaFocus,
+  ]);
+
+  useEffect(() => {
+    if (highlightedMatchId === null) return;
+
+    const scrollTimer = setTimeout(() => {
+      document
+        .getElementById(`match-card-${highlightedMatchId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 100);
+
+    const clearHighlightTimer = setTimeout(() => {
+      setHighlightedMatchId((prev) => (prev === highlightedMatchId ? null : prev));
+    }, 2600);
+
+    return () => {
+      clearTimeout(scrollTimer);
+      clearTimeout(clearHighlightTimer);
+    };
+  }, [highlightedMatchId]);
 
   const groupedMyBets = useMemo(() => {
     const groups: {
@@ -741,10 +793,15 @@ export const ArenaView: React.FC = () => {
                 return (
                   <div
                     key={match.event_id}
-                    className={`backdrop-blur-md border p-3.5 space-y-3 relative transition-colors ${
+                    id={`match-card-${match.event_id}`}
+                    className={`backdrop-blur-md border p-3.5 space-y-3 relative transition-all duration-300 ${
                       isBoosted
                         ? 'bg-black/60 border-amber-500/40 border-l-2 border-l-amber-400'
                         : 'bg-black/40 border-white/10 border-l-2 border-l-white/20'
+                    } ${
+                      highlightedMatchId === match.event_id
+                        ? 'ring-2 ring-cyan-400/80 shadow-[0_0_20px_rgba(34,211,238,0.25)]'
+                        : ''
                     }`}
                   >
                     {/* Card Header */}
@@ -1240,26 +1297,7 @@ export const ArenaView: React.FC = () => {
         )}
 
         {/* P10 Spy Intercept Overlay */}
-        {spyResultModal && (
-          <div className="pt-2 border-t border-cyan-500/40 space-y-1.5 text-[10px]">
-            <div className="flex items-center justify-between text-cyan-400 font-bold">
-              <span>SPY FEED: {spyResultModal.target_username}</span>
-              <button type="button" onClick={closeSpyModal} className="text-zinc-400">
-                ✕
-              </button>
-            </div>
-            {spyResultModal.target_active_bets.length === 0 ? (
-              <div className="text-zinc-500">NO PENDING BETS.</div>
-            ) : (
-              spyResultModal.target_active_bets.map((b: any) => (
-                <div key={b.bet_id} className="flex justify-between items-center gap-2 bg-black/60 p-1.5 border border-white/10">
-                  <span className="truncate">{b.event_title || `EVENT #${b.event_id}`} | PICK: {getChoiceLabel(b.event_title, b.choice)}</span>
-                  <span className="text-emerald-400 shrink-0">${Number(b.amount).toLocaleString()} @ {b.locked_odds}x</span>
-                </div>
-              ))
-            )}
-          </div>
-        )}
+        <SpyFeedPanel variant="compact" />
       </aside>
     </>
   );

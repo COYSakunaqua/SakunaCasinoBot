@@ -5,7 +5,7 @@ import React, { useState, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
 import { DebouncedButton } from '@/components/DebouncedButton';
 import { PropItem, PendingEffect } from '@/types/casino';
-import { getChoiceLabel } from '@/utils/matchLabels';
+import { SpyFeedPanel } from '@/components/SpyFeedPanel';
 
 export const TreesView: React.FC = () => {
   const {
@@ -21,8 +21,6 @@ export const TreesView: React.FC = () => {
     targetablePlayers,
     matches,
     myBets,
-    spyResultModal,
-    closeSpyModal,
     allocateTalent,
     allocatePropProbability,
     resetPropProbabilities,
@@ -663,33 +661,7 @@ export const TreesView: React.FC = () => {
           </div>
         )}
 
-        {spyResultModal && (
-          <div className="pt-2 border-t border-cyan-500/40 space-y-1.5 text-[10px]">
-            <div className="flex items-center justify-between text-cyan-400 font-bold">
-              <span>SPY FEED: {spyResultModal.target_username}</span>
-              <button type="button" onClick={closeSpyModal} className="text-zinc-400">
-                ✕
-              </button>
-            </div>
-            {spyResultModal.target_active_bets.length === 0 ? (
-              <div className="text-zinc-500">NO PENDING BETS.</div>
-            ) : (
-              spyResultModal.target_active_bets.map((b: any) => (
-                <div
-                  key={b.bet_id}
-                  className="flex justify-between items-center gap-2 bg-black/60 p-1.5 border border-white/10"
-                >
-                  <span className="truncate">
-                    {b.event_title || `EVENT #${b.event_id}`} | PICK: {getChoiceLabel(b.event_title, b.choice)}
-                  </span>
-                  <span className="text-emerald-400 shrink-0">
-                    ${Number(b.amount).toLocaleString()} @ {b.locked_odds}x
-                  </span>
-                </div>
-              ))
-            )}
-          </div>
-        )}
+        <SpyFeedPanel variant="compact" />
       </aside>
 
       {showResetConfirm && (

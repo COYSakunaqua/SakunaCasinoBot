@@ -48,12 +48,12 @@
   * 說明：串接 Supabase Realtime，於前端即時推播血月觸發、週冠誕生與大獎通知。
 * **[ ] 新功能解鎖時向玩家介紹引導 (Feature Unlock Onboarding) (`👤`)**
   * 說明：當玩家達成條件解鎖新功能時（例如升至 VIP 5 解鎖核動力盲盒 `mystery_box`），主動向玩家展示新功能介紹與操作說明。
-* **[ ] 延伸文案校對與修正 (`👤`)**
-  * 說明：待主畫面 UI 文案完成後再處理以下區塊：
+* **[x] 延伸文案校對與修正 (`👤`)**
+  * 說明：主畫面 UI 與延伸區塊文案皆已統一校對完成：
     * [x] 道具名稱與效果說明（`backend/routers/props.py`、`TacticalManualModal.tsx`）
     * [x] `[?]` 說明書內文（`TacticalManualModal.tsx`）
     * [x] Toast 與後端錯誤／成功提示訊息（`useStore.ts`、`backend/routers/*.py`）
-    * [ ] Admin 面板（`src/app/page.tsx`）
+    * [x] Admin 面板（`src/app/page.tsx`）— 已統一繁體中文術語並保留關鍵代號，同時將正式維運指令與預設收合之 `DEV ONLY` 測試沙盒區分開。
 
 ---
 
@@ -66,11 +66,11 @@
 * **[x] 賽事卡片開賽倒數計時 (`🤖`)**
   * 說明：已於 `ArenaView.tsx` 實裝 HKT 開賽時間與即時倒數（含 `Starting XI` 倒數）。
 * **[x] `MY BETS` 顯示完賽比數（如 `2 - 1`） (`🤖`)**
-  * 說明：已於 `backend/routers/internal.py` 結算時寫入 `Events.final_score`（沖銷倒帶時清除，且若 DB 尚未新增欄位會自動降級不中斷結算）、`backend/routers/betting.py` (`get_my_bets`) 回傳 `final_score`（含欄位缺失降級），並於 `ArenaView.tsx` 已完賽卡片顯示 `FT X - Y` 標籤；**需於 Supabase 執行 `ALTER TABLE "Events" ADD COLUMN IF NOT EXISTS final_score TEXT;` 啟用持久化**。
+  * 說明：已於 `backend/routers/internal.py` 結算時寫入 `Events.final_score`（沖銷倒帶時清除，且若 DB 尚未新增欄位會自動降級不中斷結算）、`backend/routers/betting.py` (`get_my_bets`) 回傳 `final_score`（含欄位缺失降級），並於 `ArenaView.tsx` 已完賽卡片顯示 `FT X - Y` 標籤；已完成 Supabase 欄位遷移並驗證線上完賽比數寫入。
 * **[ ] 補接第二免費足球比分預言機 (`🤖`)**
   * 說明：串接允許雲端 IP 的免費比分來源（如 `football-data.org` 或 ESPN Scoreboard），補回盃賽 90 分鐘比分雙保險。
-* **[ ] `P10` 偷窺鏡一鍵跟單／反買按鈕 (`🤖` + `👤`)**
-  * 說明：於 Spy Feed 直接提供一鍵跳轉下注同邊或對邊，強化群組互動樂趣。
+* **[x] `P10` 偷窺鏡一鍵跟單／反買按鈕 (`🤖` + `👤`)**
+  * 說明：已抽出共用元件 [SpyFeedPanel.tsx](file:///c:/Users/okop6/SakunaBot/src/components/SpyFeedPanel.tsx) 並整合至 `ArenaView`、`BankView`、`TreesView`；後端 `P10_SPY` 補回 `event_status` 與 `commence_time`；支援一鍵跟單與展開 2 選項反買跳轉至 `ARENA` 高亮並預選方向（不自動填金額／不自動扣款），並完整套用開賽鎖盤、盲盒鎖定與防套利禁用防呆。
 * **[ ] 新增最愛球隊功能 (Favourite Team) (`👤`)**
   * 說明：新增玩家設定與管理最愛球隊 (Favourite Team) 的相關功能。
 * **[ ] 個人戰績與資產成長折線圖 (`🤖`)**

@@ -1024,21 +1024,31 @@ async def use_prop_item(req: UsePropRequest, user = Depends(get_current_user)):
             )
             t_bets_raw = getattr(b_resp, "data", []) if b_resp else []
             eids = list({int(b["event_id"]) for b in t_bets_raw if b.get("event_id") is not None})
-            ev_title_map = {}
+            ev_meta_map = {}
             if eids:
-                ev_resp = supabase.table("Events").select("event_id, title").in_("event_id", eids).execute()
+                ev_resp = (
+                    supabase.table("Events")
+                    .select("event_id, title, status, commence_time")
+                    .in_("event_id", eids)
+                    .execute()
+                )
                 for ev in (getattr(ev_resp, "data", []) if ev_resp else []):
-                    ev_title_map[int(ev["event_id"])] = ev.get("title") or f"EVENT #{ev['event_id']}"
+                    ev_meta_map[int(ev["event_id"])] = {
+                        "title": ev.get("title") or f"EVENT #{ev['event_id']}",
+                        "status": ev.get("status"),
+                        "commence_time": ev.get("commence_time"),
+                    }
 
-            t_bets = [
-                {
+            t_bets = []
+            for b in t_bets_raw:
+                eid_val = int(b["event_id"]) if b.get("event_id") is not None else None
+                meta = ev_meta_map.get(eid_val, {}) if eid_val is not None else {}
+                t_bets.append({
                     **b,
-                    "event_title": ev_title_map.get(int(b["event_id"]), f"EVENT #{b.get('event_id')}")
-                    if b.get("event_id") is not None
-                    else "UNKNOWN EVENT",
-                }
-                for b in t_bets_raw
-            ]
+                    "event_title": meta.get("title") or (f"EVENT #{eid_val}" if eid_val is not None else "UNKNOWN EVENT"),
+                    "event_status": meta.get("status"),
+                    "commence_time": meta.get("commence_time"),
+                })
 
             result_payload = {
                 "effect": "P10_SPY",

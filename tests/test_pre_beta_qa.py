@@ -947,6 +947,7 @@ class TestLaunchBoundaryFixes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(void_entry["net"], 0)
 
     async def test_p10_survives_rename_and_p06_preserves_surplus_and_case_insensitive_names(self):
+        ev_commence = int(time.time()) + 7200
         fake_sb = FakeSupabase({
             "Users": [
                 {
@@ -977,7 +978,7 @@ class TestLaunchBoundaryFixes(unittest.IsolatedAsyncioTestCase):
                 },
             ],
             "Bets": [{"bet_id": 99, "event_id": 77, "app_uuid": "target_1", "choice": "A", "amount": 500, "locked_odds": 2.0, "status": 0}],
-            "Events": [{"event_id": 77, "title": "[EPL] Arsenal vs Spurs", "status": 0}],
+            "Events": [{"event_id": 77, "title": "[EPL] Arsenal vs Spurs", "status": 0, "commence_time": ev_commence}],
             "Active_Effects": [],
             "Transactions": [],
         })
@@ -998,6 +999,10 @@ class TestLaunchBoundaryFixes(unittest.IsolatedAsyncioTestCase):
             r2 = await props.use_prop_item(props.UsePropRequest(item_uid="p10_1", target_username="Arsenal"), user=dependencies.UserContext("spy_owner"))
             self.assertEqual(r2["result"]["target_username"], "Gunners")
             self.assertEqual(len(r2["result"]["target_active_bets"]), 1)
+            spied_bet = r2["result"]["target_active_bets"][0]
+            self.assertEqual(spied_bet["event_title"], "[EPL] Arsenal vs Spurs")
+            self.assertEqual(spied_bet["event_status"], 0)
+            self.assertEqual(spied_bet["commence_time"], ev_commence)
 
             # P06 upgrade consumes 7 coupons (112% -> capped 100%, $0 cost) and keeps the 8th coupon!
             up_res = await economy.upgrade_vip(user=dependencies.UserContext("spy_owner"))
